@@ -10,7 +10,9 @@ simulator (`app/`), data (`history/`, `scenarios/practice*.json`) and `baseline_
 
 ## Demo
 
-[![Watch the Kenari Planner demo (2:53)](docs/demo/demo_thumbnail.jpg)](docs/demo/kenari_planner_demo.mp4)
+https://github.com/user-attachments/assets/7cf0710f-f111-4589-b59e-7742fa290ce3
+
+
 
 A 3-minute walkthrough with captions (1080p): signing in, approving and rejecting plan decisions, the six dashboard
 pages, a live WhatsApp message in Malay that triggers a re-plan, a prompt-injection message being held for review, a
