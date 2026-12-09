@@ -21,6 +21,14 @@ def row(name, who, rep):
             f"{k['shortage_events']:>5d} {ms.get('avg', '-'):>7} {ms.get('max', '-'):>7}")
 
 
+def run_baseline(url):
+    """Run the provided baseline client against the current scenario; show its error instead of hiding it."""
+    p = subprocess.run([sys.executable, os.path.join(ROOT, "baseline_client.py"), url], capture_output=True, text=True)
+    if p.returncode != 0:
+        raise SystemExit("baseline_client.py failed:\n" + "\n".join(p.stderr.strip().splitlines()[-6:]))
+    return json.loads(p.stdout)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default=config.SIM_URL)
@@ -33,9 +41,8 @@ def main():
     for sc in a.scenarios:
         name = sc.replace(".json", "")
         if not a.skip_baseline:
-            client.reset(sc)
-            out = subprocess.run([sys.executable, os.path.join(ROOT, "baseline_client.py"), a.url], capture_output=True, text=True, check=True).stdout
-            base = json.loads(out)
+            client.reset_manual(sc)
+            base = run_baseline(a.url)
             results[(name, "baseline")] = base
             lines.append(row(name, "baseline", base))
         ours = run(client, sc, quiet=True, use_llm=not a.no_llm)

@@ -17,7 +17,7 @@ CHANGE_KEYS = ("id", "day", "source", "category", "certainty", "status", "effect
 
 def run(client, scenario=None, quiet=False, check=True, use_llm=True):
     if scenario:
-        client.reset(scenario)
+        client.reset_manual(scenario)
     master = Master(client.master())
     llm = LLMExtractor(master) if use_llm else None
     if llm and not llm.available() and not quiet:

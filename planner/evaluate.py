@@ -14,15 +14,15 @@ from collections import defaultdict
 from . import config
 from .api import SimClient
 from .eval_extraction import load_master, run_eval, scenario_cases, summarize
+from .benchmark import run_baseline
 from .run import run
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 
 
 def baseline(client, sc, url):
-    client.reset(sc)
-    out = subprocess.run([sys.executable, os.path.join(ROOT, "baseline_client.py"), url], capture_output=True, text=True, check=True).stdout
-    return json.loads(out)
+    client.reset_manual(sc)
+    return run_baseline(url)
 
 
 def cause_of(reason):

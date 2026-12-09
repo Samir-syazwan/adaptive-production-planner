@@ -50,6 +50,13 @@ class SimClient:
     def reset(self, scenario):
         return self._call("/reset", {"scenario": scenario})
 
+    def reset_manual(self, scenario):
+        """Practice: restart a scenario with the manual clock (a day advances only when a plan is submitted).
+        Batch runs and the baseline client need this; a simulator left in auto mode would reject their plans."""
+        out = self.reset(scenario)
+        self.set_clock(mode="manual", paused=False)
+        return out
+
     def clock(self):
         return self._call("/clock")
 
