@@ -1,10 +1,10 @@
-# Secrets: never commit (copy .env.example to .env and fill it in)
+# Secrets: never commit (copy backend/.env.example to backend/.env and fill it in)
 .env
 .env.*
 !.env.example
 
 # Run outputs: logs, AI cache and traces, audit log, plan logs (regenerate with the planner commands)
-output/
+backend/output/
 
 # Python
 __pycache__/
@@ -12,3 +12,9 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+
+# Nuxt
+frontend/node_modules/
+frontend/.nuxt/
+frontend/.output/
+frontend/.data/

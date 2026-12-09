@@ -92,7 +92,7 @@ def main():
           "- Exact usage of every call is logged in `output/llm_trace.jsonl`."]
     if not priced:
         L.insert(2, "**Prices not set: amounts below show 0.**\n")
-    out = os.path.join(ROOT, "docs", "cost_estimate.md")
+    out = os.path.join(ROOT, "..", "docs", "cost_estimate.md")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     open(out, "w", encoding="utf-8").write("\n".join(L) + "\n")
     print("\n".join(L))

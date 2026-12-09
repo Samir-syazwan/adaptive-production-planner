@@ -1,4 +1,7 @@
 """Event-driven planner service: listens to GET /events/stream and replans whenever something changes.
+Each replan is one run of the LangGraph workflow in graph.py (read briefing -> understand messages -> optimise ->
+validate -> explain -> approval gate); a run that waits for a human decision is paused with interrupt() and resumed
+when the planner approves or rejects.
 
 - Listener thread: server-sent events with automatic reconnect (a reconnect triggers a full replan).
 - Worker thread: one replan at a time; bursts of events are coalesced into a single replan (load management).
@@ -21,11 +24,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import config
 from .api import SimClient, SimError
-from .engine import make_plan
+from .graph import ReplanGraph
 from .explain import AIExplainer, facts_for, template_explanation
 from .facts_store import FactStore
 from .llm import LLMExtractor
-from .model import Ctx, History, Master
+from .model import History, Master
 
 TARGET_MS = 2000
 REPLAN_EVENTS = {"startup", "reconnect", "day_started", "event_injected", "reset", "manual", "facts_changed", "fact_approved", "fact_rejected", "plan_approved",
@@ -75,6 +78,8 @@ class PlannerService:
         self.alerts = []
         os.makedirs(config.OUTPUT_DIR, exist_ok=True)
         self.trace = open(os.path.join(config.OUTPUT_DIR, "live_versions.jsonl"), "a")
+        self.graph = ReplanGraph(self)
+        self.paused = None             # LangGraph config of a run waiting at the approval gate
         self._reset_state()
 
     # ------------------------------------------------------------------ state
@@ -186,7 +191,9 @@ class PlannerService:
             self._reset_state()
             self.log("[reset] scenario restarted; state cleared")
         for name, data, ts in batch:
-            if name == "llm_refined":
+            if name == "resume":
+                self._resume(data)
+            elif name == "llm_refined":
                 with self.lock:
                     changed = self.store.refine(data["out"], data["day"], data["last"])
                 meta = data.get("meta") or {}
@@ -219,19 +226,46 @@ class PlannerService:
             else:
                 self.deadline = None
 
+    # ------------------------------------------------------------------ graph runs
     def replan(self, triggers, t_event):
-        b = self.client.briefing()
-        if b["finished"]:
+        """One run of the LangGraph replanning workflow. Returns the new plan version (None if the scenario ended)."""
+        n_before = len(self.versions)
+        out, cfg = self.graph.run(triggers, t_event)
+        self._set_paused(cfg)
+        return self.versions[-1] if len(self.versions) > n_before else None
+
+    def _resume(self, decision):
+        if self.paused is None:
+            return
+        cfg, self.paused = self.paused, None
+        out, cfg2 = self.graph.resume(cfg, decision)
+        self._set_paused(cfg2)
+        if out.get("status") == "approved":
             with self.lock:
-                self.finished = True
-            rep = self.client.report()
-            with self.lock:
-                if self.versions:
-                    self._snapshot(self.day, rep)
-                self.report = rep
-            self._notify("finished", rep)
-            self.log("[done] scenario finished")
-            return None
+                self.approved = True
+            self._notify("approved", {"day": self.day})
+
+    def _set_paused(self, cfg):
+        if self.paused is not None and self.paused is not cfg:
+            self.graph.drop(self.paused)  # a newer run replaces the one waiting for approval
+        self.paused = cfg
+        if cfg is not None:
+            self.log(f"[approval] day {self.day} v{len(self.versions)} waiting for a planner decision")
+
+    # ------------------------------------------------------------------ helpers used by the graph nodes
+    def _finish(self):
+        with self.lock:
+            self.finished = True
+        rep = self.client.report()
+        with self.lock:
+            if self.versions:
+                self._snapshot(self.day, rep)
+            self.report = rep
+        self._notify("finished", rep)
+        self.log("[done] scenario finished")
+
+    def _start_day(self, b):
+        """Bookkeeping when the briefing is read: day change, latest report, commit deadline."""
         new_day = b["day"] != self.day
         rep = None
         if new_day or self.report is None:
@@ -250,11 +284,13 @@ class PlannerService:
                 self._new_day_decisions()
             self._set_deadline(b.get("clock"))
             self.last_briefing = b
-            changes = self.store.process(b, defer_llm=True)
-            order_changes = self._order_changes(b)
-            ctx = Ctx(self.master, self.store.facts)
-            plan, expl = make_plan(ctx, self.hist, b, self.constraints)
-            self._order_effects(order_changes, expl, b["day"])
+
+    def _blocking(self, ver):
+        return [i for i in ver.get("approval_items", []) if self.decisions.get(i["id"]) != "approved"]
+
+    def _add_version(self, b, plan, expl, changes, order_changes, triggers, t_event):
+        """Store a plan version (diff, template explanation, latency), push it to the dashboard, start the AI passes."""
+        with self.lock:
             approvals = expl["approvals"] + [f"{c['id']}: {fl}" for c in changes for fl in c["flags"] if fl.startswith(("Needs", "Possible", "Repair"))]
             ver = dict(n=len(self.versions) + 1, day=b["day"], ts=time.time(), triggers=sorted(set(triggers)), plan=plan,
                        changes=[{k: c.get(k) for k in ("id", "source", "category", "certainty", "status", "effect", "flags", "summary")} for c in changes],
@@ -425,7 +461,9 @@ class PlannerService:
                 if action == "reject":
                     self.rejected[item_id] = cur[item_id]
                     self._constrain(cur[item_id], True)
-        if action in ("reject", "restore"):
+        if self.paused is not None:   # a graph run is waiting at the approval gate: resume it with this decision
+            self.q.put(("resume", dict(id=item_id, action=action), time.perf_counter()))
+        elif action in ("reject", "restore"):
             self.trigger("decision_rejected" if action == "reject" else "decision_restored")
         self._notify("decision", dict(id=item_id, action=action))
         return dict(ok=True)
@@ -444,6 +482,8 @@ class PlannerService:
             self.approved = True
             for i in (self.versions[-1].get("approval_items", []) if self.versions else []):
                 self.decisions.setdefault(i["id"], "approved")
+        if self.paused is not None:
+            self.q.put(("resume", dict(action="approve_all"), time.perf_counter()))
         self._notify("approved", {"day": self.day})
 
     def approve_fact(self, msg_id):

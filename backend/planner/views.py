@@ -249,4 +249,23 @@ def build(svc):
         pending=sum(1 for a in approvals if a["status"] == "pending"), decisions=ver["decisions"], explanation=ver.get("explanation"), warnings=ver.get("warnings", []),
         alerts=svc.alerts[-10:], dryrun=dryrun if dryrun and dryrun.get("day") == day else None,
         last_result=dict(day=last_result["day"]) if last_result else None,
-        orders=orders, stations=stations, materials=materials, changes=changes, order_changes=order_changes, versions=versions, diff=ver["diff"])
+        orders=orders, stations=stations, materials=materials, changes=changes, order_changes=order_changes, versions=versions, diff=ver["diff"],
+        workflow=_workflow(svc, ver, committed))
+
+
+WORKFLOW_STEPS = [("read_briefing", "Read briefing", "GET /briefing from the simulator"),
+                  ("understand_messages", "Understand messages", "Rules now; AI (LangChain) refines in the background"),
+                  ("optimise", "Optimise", "Deterministic scheduler, MRP and expedite search"),
+                  ("validate", "Validate", "Every plan checked against the simulator's rules"),
+                  ("explain", "Explain", "Template now; AI summary follows, number-checked"),
+                  ("approval_gate", "Approval gate", "Pauses (interrupt) for a human decision when required"),
+                  ("commit", "Commit", "Dry run, then POST /plan before the day ends")]
+
+
+def _workflow(svc, ver, committed):
+    """Where today's run of the LangGraph workflow stands, for the AI Planner page."""
+    paused = getattr(svc, "paused", None) is not None
+    at = "commit" if committed else ("approval_gate" if paused else ("commit" if ver else "read_briefing"))
+    state = "done" if committed else ("waiting" if paused else "ready")
+    return dict(framework="LangGraph", steps=[dict(id=i, label=l, note=n) for i, l, n in WORKFLOW_STEPS], at=at, state=state,
+                runs=getattr(getattr(svc, "graph", None), "seq", 0))
