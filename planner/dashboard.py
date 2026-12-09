@@ -162,6 +162,18 @@ def create_app(svc, tokens):
         bump("fact")
         return jsonify(ok=ok)
 
+    @app.post("/api/dryrun")
+    def dryrun():
+        """Validate the latest draft with the simulator's dry run (nothing is committed)."""
+        need("approver")
+        try:
+            out = svc.dry_run_latest()
+        except Exception as e:
+            return jsonify(error=f"dry run failed: {e.__class__.__name__}"), 502
+        audit("dry_run", version=out.get("version"), ok=out.get("ok"))
+        bump("dryrun")
+        return jsonify(out)
+
     @app.post("/api/replan")
     def replan():
         need("approver")

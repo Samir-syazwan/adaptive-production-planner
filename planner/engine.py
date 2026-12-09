@@ -161,7 +161,9 @@ def _explain(ctx, st, rule, proj, buys, exps, ot, info, base_cost, caps, used):
     shortages = {m: v for m, v in info.items() if v["first_short"] is not None}
     return dict(day=st.day, rule=rule, projected_penalty=proj.penalty, projected_cost_without_ot=base_cost,
                 at_risk=sorted(at_risk, key=lambda r: r["due"]), shortages=shortages, decisions=decisions, approvals=approvals,
-                warnings=warnings, completion=proj.completion, materials=info, caps_today=caps, station_use=used, overtime=ot)
+                warnings=warnings, completion=proj.completion, materials=info, caps_today=caps, station_use=used, overtime=ot,
+                purchase_details=[{k: p.get(k) for k in ("material", "supplier", "qty", "expedite", "arrival", "short_qty", "premium")}
+                                  for p in buys + exps])
 
 
 def make_plan(ctx, hist, briefing):
@@ -189,7 +191,8 @@ def make_plan(ctx, hist, briefing):
         prio = sorted(open_orders(day_st), key=lambda o: RULES["edd"](ctx, o, day_st, st.day))
         runs, _ = schedule_day(ctx, day_st, st.day, caps, prio)
         expl = dict(day=st.day, rule="fallback-edd", error=repr(e), decisions=[], approvals=["Planner fell back to EDD rule"], at_risk=[],
-                    shortages={}, warnings=[], completion={}, materials={}, caps_today=caps, station_use={}, overtime={})
+                    shortages={}, warnings=[], completion={}, materials={}, caps_today=caps, station_use={}, overtime={},
+                    purchase_details=[])
     plan = {"day": st.day, "runs": [{"order": o, "station": s, "qty": int(q)} for o, s, q, _ in runs],
             "overtime": {s: int(v) for s, v in ot.items()}, "purchases": purchases}
     plan, errors = validate(ctx, briefing, plan)

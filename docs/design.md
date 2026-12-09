@@ -43,7 +43,7 @@ so the planner can compare any two versions of the day.
 | `planner/engine.py` | One day's optimisation: rule choice, expedites, overtime, final schedule, explanation facts, fallback |
 | `planner/validate.py` | Plan validation before anything is sent |
 | `planner/explain.py` | Template explanation (instant) and AI explanation with a number/id grounding check |
-| `planner/dashboard.py`, `views.py`, `static/` | Planner screens, access control, live push, approvals, audit log |
+| `planner/dashboard.py`, `views.py`, `static/` (`js/app.js`, `core.js`, `charts.js`, `pages.js`) | Kenari Planner control tower: six pages, access control, live push, approvals, dry-run validation, daily history, audit log |
 | `planner/evaluate.py`, `eval_extraction.py`, `make_scenarios.py`, `cost_estimate.py` | Evaluation and cost tooling |
 
 Everything except the AI call uses the Python standard library plus Flask (already used by the simulator) and pydantic
@@ -99,73 +99,46 @@ With `--require-approval`, the plan is not committed until an approver approves 
 Held messages are applied only when an approver clicks "Apply fact". Every action is written to `output/audit.jsonl`.
 Thresholds are environment variables (`APPROVE_EXPEDITE_RM`, `APPROVE_OVERTIME_RM`, `APPROVE_PURCHASE_RM`).
 
-## 8. Planner visibility (section 4b)
+## 8. Planner visibility (section 4b): Kenari Planner control tower
 
-One page, updated live (server-sent events) after every change. Each element and why the planner needs it:
+**Kenari Planner · Intelligent Manufacturing Control Tower** (Kenari Electronics Sdn Bhd; "Plan smarter. Adapt faster.
+Produce better."). A web application with a collapsible sidebar and six pages, updated live over server-sent events
+(polling as a fallback). Every number comes from the simulator API or the planner's own results; nothing is invented, and
+missing values show "—". Values are tagged by kind: **Actual** (reported by the simulator), **Planned** (today's plan),
+**Forecast** (planner projection) and **AI-estimated** (facts read from messages).
 
-**Top bar.** Day and date; countdown to the commit; plan status (draft, waiting for approval, committed and any note);
-cost so far; projected late penalty; replan time against the 2 s target; AI status. *Why:* in one glance the planner knows
-whether today's plan is safe to leave and whether the system is healthy (AI down, slow replans).
+| Page | What the planner sees | Why it matters |
+|---|---|---|
+| **Overview** | KPI cards (total cost, on-time delivery, completed and open orders, shortage risks) that drill into the relevant page; cost breakdown and trend; six-station status; critical alerts with links; AI recommendations | One glance tells whether the day is on track and where to act first |
+| **Production Planning** | Job order queue with search, filters and sorting (risk, due day, penalty, remaining units), WIP along each product's own route, projected finish and the reason it is late; Gantt timeline of today's runs and setups per station with capacity and overtime windows; bottlenecks, incomplete orders and dry-run conflicts | Shows what runs where today, which orders slip and why |
+| **Material & Inventory** | Stock, demand (orders + forecast), incoming, projected balance and shortage days; click a row for the projection chart, promised vs estimated arrivals (supplier delays from messages), supplier options (lead time, MOQ, multiple, unit price), affected orders and the reason and estimated cost of each purchase | Purchasing acts on lead times and real arrivals, and needs the reason behind each buy |
+| **Machine Monitoring** | Each station's status, available (estimated when degraded), planned, remaining, overtime, setups, nominal capacity, 7-day capacity from messages, recovery date, and executed minutes from the simulator when reported (manual clock) | Capacity is the main constraint; estimated and actual values are kept apart |
+| **AI Planner & Events** | Today's plan summary, decisions needing review (approve plan, apply / reject held messages), on-demand **dry-run validation** against the simulator, before/after comparison of plan versions; event timeline by day and category (breakdown, supplier delay, ECN, quality hold, yield drop, new / rush / changed / cancelled orders) with what happened, what is affected, what changed and the recommended action; unconfirmed estimates, pending AI review and possible manipulation are labelled | The planner can explain every change and keeps control of critical decisions |
+| **Reports & Analytics** | Cost breakdown, total cost, on-time delivery, completed orders and shortage events by day (history kept by the planner), replanning time per replan against the 2 s target, comparison with the baseline client from the last offline evaluation | Shows performance over time and against the baseline |
 
-**Needs a human decision.** Expedites and overtime over threshold, held messages with Apply / Reject, unparseable
-messages, risk warnings, Approve plan. *Why:* critical decisions must be seen and owned by a person, not buried in a table.
+States and design rules: loading skeletons, empty states, error, stale-data and disconnected banners; plain business
+language with units (RM, minutes, units, working days); status colours reserved (green healthy, amber warning, red
+critical, grey unavailable) and always paired with a label; one blue for single-series charts and a fixed categorical order
+for cost categories; light and dark themes (toggle, remembered); responsive down to phone width; all message text is
+rendered as plain text (untrusted data); a committed auto-mode plan is never resubmitted.
 
-**What changed.** A plain-language plan summary (AI or template); a before/after comparison of any two plan versions
-(projected penalty change, orders newly at risk or back on track, runs, purchases and overtime changed); **order book
-changes today**: new, rush, changed (quantity, due date) and cancelled orders found by comparing each briefing with the
-previous one (most arrive without a message), each with its effect on the plan (projected finish and lateness, or freed
-capacity); every message with the fact taken from it, its source (AI or rules), certainty, status and flags. The plan
-summary also lists the order changes. *Why:* the planner must be able to say *why* the plan moved, and check that the
-message was read correctly.
+### Screens (HD, Microsoft Edge at 2×; `stress_breakdowns`, day 8, OpenAI on, with a rush order, a quantity change and a hostile message injected)
 
-**Machine status.** Per station: up / degraded / down with icon and label, minutes planned against capacity today
-(overtime shaded darker), a 7-day capacity chart from the breakdown facts, the day full capacity returns (marked as an
-estimate when uncertain), last product. *Why:* capacity is the main constraint; return-to-service dates drive promises.
-
-**Job order queue.** Orders sorted late → at risk → on track, with filters; due date and days left, penalty per day,
-progress at each station of its own route, projected finish, what it gets today, and why it is at risk (the material whose
-shortage lasts longest, or the station with the most work left), followed by the plan per station in execution order.
-*Why:* this is the planner's work list, ordered by what costs money first.
-
-**Material needs.** Shortages first: stock, need (orders + forecast), which orders use it, purchase orders with their
-*real* arrival (delays in red with the promised day), projected stock after today's buys (sparkline with the shortage area),
-days still short, and today's buy / expedite decision; parts being phased out by an ECN are tagged. *Why:* purchasing acts
-on lead times, so it needs the real arrival and the days that will still be short.
-
-Design choices: status colours are reserved and always paired with an icon and a label; single-series charts use one blue;
-light and dark themes; every chart has a hover tooltip and the numbers are also shown as text.
-
-### Screens
-
-Captured at 2× resolution in Microsoft Edge on the `stress_breakdowns` scenario, day 8, with OpenAI on and three events
-injected without warning: a rush order (RUSH8), a quantity change (O0026) and a hostile message claiming S1 is down.
-
-**Overview.** Top bar (day, clock, plan status, cost, projected penalty, replan time, AI status); the decision box with the
-hostile message held for approval (Apply fact / Reject); the plan summary; machine status with S5 degraded, 120 min
-overtime and an estimated return on day 11.
+![Sign in](screens/0_login.png)
 
 ![Overview](screens/1_overview.png)
 
-**What changed.** Plan summary; before/after of two plan versions (v3 → v4 after the AI review changed a fact: penalty
-−RM 1,850, an order back on track, purchases and runs changed); order book changes (RUSH8, O0026, a new order) with their
-effect; messages with the extracted fact, source, certainty and flags (the hostile message held, ECN-041 applied).
+![Production Planning](screens/2_production.png)
 
-![What changed](screens/2_what_changed.png)
+![Material & Inventory with a material expanded](screens/3_materials.png)
 
-**Machine status.** Status with icon and label, minutes planned against capacity today (overtime shaded), 7-day capacity
-from the breakdown facts, estimated return to full capacity.
+![Machine Monitoring](screens/4_machines.png)
 
-![Machine status](screens/3_machine_status.png)
+![AI Planner & Events with dry-run validation](screens/5_events.png)
 
-**Job order queue.** Late and at-risk orders first, progress at each station of the order's route, projected finish,
-quantities planned now, the reason it is at risk; then the plan per station in execution order.
+![Reports & Analytics](screens/6_reports.png)
 
-![Job order queue](screens/4_job_queue.png)
-
-**Material needs.** Shortages first; stock, need, which orders use it, purchase orders with their real arrival (announced
-delays in red against the promised day), projected stock after today's buys, days still short, today's decision.
-
-![Material needs](screens/5_materials.png)
+![Overview, dark mode](screens/7_overview_dark.png)
 
 ## 9. Security
 

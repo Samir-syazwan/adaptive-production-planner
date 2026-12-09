@@ -89,6 +89,10 @@ class PlannerService:
             self.approved = False
             self.deadline = None       # time.monotonic() at which to commit (auto clock)
             self.clock, self.clock_at = {}, time.time()
+            self.report = None         # latest GET /report (actual cost and KPIs so far)
+            self.history = []          # one snapshot per completed day (kept by the planner, not the simulator)
+            self.last_result = None    # what the simulator returned for the last committed plan (manual clock only)
+            self.dryrun = None         # last on-demand dry-run validation
             self.finished = False
             self.last_briefing = None
 
@@ -218,12 +222,29 @@ class PlannerService:
         if b["finished"]:
             with self.lock:
                 self.finished = True
-            self._notify("finished", self.client.report())
+            rep = self.client.report()
+            with self.lock:
+                if self.versions:
+                    self._snapshot(self.day, rep)
+                self.report = rep
+            self._notify("finished", rep)
             self.log("[done] scenario finished")
             return None
+        new_day = b["day"] != self.day
+        rep = None
+        if new_day or self.report is None:
+            try:
+                rep = self.client.report()
+            except Exception:
+                rep = None
         with self.lock:
-            if b["day"] != self.day:
+            if rep is not None:
+                if new_day and self.day is not None and self.versions:
+                    self._snapshot(self.day, rep)       # costs and KPIs at the end of the day that just finished
+                self.report = rep
+            if new_day:
                 self.day, self.versions, self.committed, self.approved = b["day"], [], None, False
+                self.dryrun = None
             self._set_deadline(b.get("clock"))
             self.last_briefing = b
             changes = self.store.process(b, defer_llm=True)
@@ -239,6 +260,7 @@ class PlannerService:
                        validation_errors=expl["validation_errors"], plan_ms=expl["plan_ms"], warnings=expl.get("warnings", []),
                        expected_runs=expl["expected_runs"], completion=expl.get("completion", {}), materials=expl.get("materials", {}),
                        caps_today=expl.get("caps_today", {}), station_use=expl.get("station_use", {}),
+                       purchase_details=expl.get("purchase_details", []),
                        advisory=self.committed is not None)  # after commit: shows the effect, cannot change today
             ver["order_changes"] = order_changes
             ver["diff"] = plan_diff(self.versions[-1] if self.versions else None, ver)
@@ -332,6 +354,49 @@ class PlannerService:
         self.pool.submit(self.llm.extract, msgs, day, last).add_done_callback(done)
 
     # ------------------------------------------------------------------ commit
+    def _snapshot(self, day, rep):
+        """Record the finished day's actual results (from /report) with the plan's own projection and replan times."""
+        lat = [v["latency_ms"] for v in self.versions]
+        k = rep.get("kpi", {})
+        snap = dict(day=day, total_cost=rep.get("total_cost"), cost=rep.get("cost", {}), on_time_pct=k.get("on_time_pct"),
+                    orders_done=k.get("orders_done"), open_orders=k.get("open_orders"), late_days=k.get("late_days"),
+                    shortage_events=k.get("shortage_events"), projected_penalty=self.versions[-1].get("projected_penalty"),
+                    replans=len(self.versions), replan_max_ms=max(lat) if lat else None,
+                    committed_version=(self.committed or {}).get("version"))
+        self.history = [h for h in self.history if h["day"] != day] + [snap]
+        try:
+            with open(os.path.join(config.OUTPUT_DIR, "history.json"), "w") as f:
+                json.dump(dict(scenario=rep.get("scenario"), days=self.history), f, indent=1)
+        except OSError:
+            pass
+
+    def dry_run_latest(self):
+        """Validate the latest draft with the simulator's own dry run and compare it with what the planner expects."""
+        with self.lock:
+            if not self.versions:
+                return dict(error="no plan yet")
+            ver = self.versions[-1]
+            plan = ver["plan"]
+        res = self.client.dry_run(plan)
+        if "error" in res:
+            out = dict(day=ver["day"], version=ver["n"], ok=False, error=res["error"], ts=time.time())
+        else:
+            exp = {(r["order"], r["station"]): r["qty"] for r in ver.get("expected_runs", [])}
+            got = {}
+            for r in res.get("runs", []):
+                got[(r["order"], r["station"])] = got.get((r["order"], r["station"]), 0) + (r.get("done") or 0)
+            diffs = [dict(order=k[0], station=k[1], planned=exp.get(k, 0), simulated=got.get(k, 0))
+                     for k in sorted(set(exp) | set(got)) if exp.get(k, 0) != got.get(k, 0)]
+            cut = [dict(order=r["order"], station=r["station"], requested=r["requested"], done=r.get("done", 0), reason=r["limited_by"])
+                   for r in res.get("runs", []) if r.get("limited_by") and (r.get("done") or 0) > 0]
+            out = dict(day=ver["day"], version=ver["n"], ok=True, ts=time.time(), differences=diffs[:30], n_differences=len(diffs),
+                       capacity=res.get("capacity_used", {}), warnings=res.get("warnings", []), partial_runs=cut[:20],
+                       purchases=len(res.get("purchases", [])))
+        with self.lock:
+            self.dryrun = out
+        self._notify("dryrun", out)
+        return out
+
     def approve(self):
         with self.lock:
             self.approved = True
@@ -393,6 +458,9 @@ class PlannerService:
             if self.deadline is not None:  # real time left now, not the value from the last briefing
                 left = self.deadline + commit_margin(self.clock.get("day_seconds", 1800)) - time.monotonic()
             self.committed = dict(day=ver["day"], version=ver["n"], ts=time.time(), note=note, accepted=res.get("accepted", True))
+            if "capacity_used" in res:  # manual clock: the simulator returns what really ran
+                self.last_result = dict(day=ver["day"], capacity_used=res["capacity_used"],
+                                        runs=[{k: r.get(k) for k in ("order", "station", "requested", "done", "limited_by")} for r in res.get("runs", [])])
         self.log(f"[commit] day {ver['day']} v{ver['n']}" + (f" ({note})" if note else "") + (f" {left:.1f}s before day end" if left is not None else ""))
         self._notify("commit", self.committed)
         return res

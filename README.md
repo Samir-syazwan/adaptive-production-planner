@@ -49,8 +49,9 @@ inbox message / new day / new order ──► read briefing ──► extract fa
   messages are held for a person; AI explanations are rejected if they contain a number or id not in the planner's facts;
   every plan is validated before submission; if the AI fails, a rule-based extractor takes over.
 - **Human approval** for expedites and overtime above thresholds, held messages, and unclear facts.
-- **Planner dashboard** with material needs, job order queue, machine status, what changed (messages and order-book
-  changes), before/after comparison of plan versions, and approvals; token login with approver / viewer roles.
+- **Kenari Planner control tower** (dashboard): Overview, Production Planning (job queue + station Gantt), Material &
+  Inventory, Machine Monitoring, AI Planner & Events (dry-run validation, approvals, before/after) and Reports &
+  Analytics; token login with approver / viewer roles, light and dark modes.
 
 Full design (architecture, AI-vs-code split, optimisation, uncertainty, security, load, AI harness): [docs/design.md](docs/design.md).
 

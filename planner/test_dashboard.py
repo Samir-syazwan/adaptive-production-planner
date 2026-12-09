@@ -80,6 +80,16 @@ def test_login_rate_limit():
     assert c.post("/api/login", json={"token": APPR_TOK}).status_code == 429  # locked even with a good token
 
 
+def test_gantt_setups_and_timing():
+    from types import SimpleNamespace
+    from .views import _gantt
+    m = SimpleNamespace(setup={"S1": 20})
+    runs = [dict(order="A", product="P1", qty=10), dict(order="B", product="P1", qty=5), dict(order="C", product="P2", qty=4)]
+    segs, setups = _gantt(m, "S1", runs, last_product="P1", ct_of=lambda p, s: 2.0)
+    assert setups == 1  # P1 already on the station; one change to P2
+    assert [(g["kind"], g["start"], g["end"]) for g in segs] == [("run", 0, 20), ("run", 20, 30), ("setup", 30, 50), ("run", 50, 58)]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
