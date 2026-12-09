@@ -14,7 +14,10 @@ were provided with it.
 
 ## Demo
 
-[![Watch the Kenari Planner demo (2:51)](docs/demo/demo_thumbnail.jpg)](docs/demo/kenari_planner_demo.mp4)
+
+https://github.com/user-attachments/assets/79fa1a68-df82-4e54-a5ed-1b62acaa19a6
+
+
 
 A 3-minute walkthrough with captions (1080p): the LangGraph run paused at the approval gate, rejecting a decision (the
 graph loops back to the optimiser), the six dashboard pages, the workflow card, a live WhatsApp message in Malay read by a
