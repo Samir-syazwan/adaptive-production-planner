@@ -1,5 +1,6 @@
-"""AI cost estimate per day, per 25-day scenario and per month, from the real prompts this system would send.
-Token counts are ESTIMATED from text length (no API credentials for exact counting on this machine).
+"""AI cost estimate per day, per 25-day scenario and per month, for the configured OpenAI model.
+Prompt sizes come from the real prompts this system builds for every scenario message (estimated from text length);
+output sizes and call counts use what was measured live with the model. Prices come from LLM_PRICE_IN / LLM_PRICE_OUT.
 Writes docs/cost_estimate.md. Usage: python -m planner.cost_estimate [--chars-per-token 3.5] [--usd-to-rm 4.2]"""
 import argparse
 import glob
@@ -11,15 +12,10 @@ from collections import defaultdict
 from . import config
 from .eval_extraction import load_master
 from .explain import SYSTEM as EXPLAIN_SYSTEM
-from .extract_rules import extract as rules_extract
 from .llm import build_system, build_user
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
-THINK_TOKENS = 300        # assumed thinking tokens per call at effort "low" (billed as output)
-EXPLAIN_FACTS_CHARS = 1100  # median fact sheet size measured from logged plan versions
-EXPLAIN_OUT_TOKENS = 250
-# Measured with OpenAI (LLM_MODEL=gpt-6-luna) on 2026-12-08: 103 extraction calls, 21 explanation calls.
+# Measured live with OpenAI (LLM_MODEL=gpt-6-luna) on 2026-12-08: 103 extraction calls, 21 explanation calls.
 MEASURED = dict(model="gpt-6-luna", ex_calls_per_scenario=13, ex_in=1665, ex_cached=1556, ex_out=265, ex_latency_ms=(3401, 6444),
                 xp_calls_per_scenario=24, xp_in=616, xp_out=564, xp_latency_ms=(5268, 7784))
 
@@ -29,87 +25,73 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--chars-per-token", type=float, default=3.5)
     ap.add_argument("--usd-to-rm", type=float, default=float(os.getenv("USD_TO_RM", "4.2")))
-    ap.add_argument("--replans-per-day", type=float, default=2.0, help="explanation calls per day")
     a = ap.parse_args()
+    M = MEASURED
+    model = config.LLM_MODEL or M["model"]
+    pin, pout = config.price(model)
+    priced = bool(pin or pout)
     tok = lambda s: len(s) / a.chars_per_token
-    if config.LLM_MODEL and config.LLM_MODEL not in MODELS and config.price(config.LLM_MODEL) != (0.0, 0.0):
-        MODELS.append(config.LLM_MODEL)  # e.g. an OpenAI model priced with LLM_PRICE_IN / LLM_PRICE_OUT
     m = load_master()
     sys_tokens = tok(build_system(m))
+    xp_sys = tok(EXPLAIN_SYSTEM)
+
+    def usd(uncached_in, cached_in, out):
+        return ((uncached_in + config.OPENAI_CACHED_FACTOR * cached_in) * pin + out * pout) / 1e6
+
     rows = []
     for path in sorted(glob.glob(os.path.join(ROOT, "scenarios", "*.json"))):
         sc = json.load(open(path))
         by_day = defaultdict(list)
         for e in sc["events"]:
             if e.get("message"):
-                by_day[e["announce_day"]].append(dict(id=e["id"], day=e["announce_day"], from_=e["message"]["from"], channel=e["message"]["channel"], text=e["message"]["text"]))
-        calls, tin, tout = 0, 0.0, 0.0
-        for d, msgs in by_day.items():
-            calls += 1
-            tin += tok(build_user(msgs, d, sc["days"]))
-            outs = rules_extract(msgs, m, d, sc["days"])
-            tout += sum(tok(json.dumps(f.model_dump())) for f in outs) + THINK_TOKENS
-        rows.append(dict(name=sc["name"], days=sc["days"], messages=sum(len(v) for v in by_day.values()), calls=calls, user_in=tin, out=tout))
+                by_day[e["announce_day"]].append(dict(id=e["id"], day=e["announce_day"], from_=e["message"]["from"],
+                                                      channel=e["message"]["channel"], text=e["message"]["text"]))
+        n_msgs = sum(len(v) for v in by_day.values())
+        user_in = sum(tok(build_user(msgs, d, sc["days"])) for d, msgs in by_day.items())
+        calls = len(by_day)
+        cached = calls * sys_tokens                      # the master-data system prompt is served from OpenAI's cache
+        ex_in, ex_out = cached + user_in, n_msgs * M["ex_out"]
+        xp_calls = M["xp_calls_per_scenario"]
+        xp_in, xp_out = xp_calls * (M["xp_in"]), xp_calls * M["xp_out"]
+        rows.append(dict(name=sc["name"], messages=n_msgs, calls=calls, xp_calls=xp_calls, tin=ex_in + xp_in, cached=cached,
+                         tout=ex_out + xp_out, usd=usd(ex_in + xp_in - cached, cached, ex_out + xp_out)))
 
-    def cost(model, uncached_in, cached_in, cache_write_in, out):
-        pin, pout = config.price(model)
-        return ((uncached_in + 0.1 * cached_in + 1.25 * cache_write_in) * pin + out * pout) / 1e6
-
+    price_txt = (f"USD {pin} / {pout} per million input / output tokens (`LLM_PRICE_IN` / `LLM_PRICE_OUT`)" if priced
+                 else "not set: add `LLM_PRICE_IN` and `LLM_PRICE_OUT` (USD per million tokens) to `.env` and re-run")
     L = ["# AI cost estimate (generated by `python -m planner.cost_estimate`)", "",
-         f"Token counts are estimates from prompt length at {a.chars_per_token} characters per token (exact counting needs API credentials: "
-         f"`client.messages.count_tokens`). Prices: Anthropic list prices in USD per million tokens; RM at an assumed {a.usd_to_rm} RM/USD.", "",
-         "Assumptions:",
-         f"- Extraction: one call per day with new messages, only new messages sent; system prompt (master data reference) ≈ {sys_tokens:,.0f} tokens.",
-         f"- Thinking at effort `low`: ≈ {THINK_TOKENS} output tokens per call (assumed).",
-         f"- Explanations: {a.replans_per_day:g} calls per day (one per replan); fact sheet ≈ {EXPLAIN_FACTS_CHARS / a.chars_per_token:,.0f} tokens in, {EXPLAIN_OUT_TOKENS} + thinking out.",
-         "- Prompt cache: worst case = every call writes the cache (calls are minutes apart in a real working day, beyond the 5-minute lifetime); "
-         "best case = system prompt read from cache. Repeated messages are free (disk cache).", "",
+         f"Model: OpenAI `{model}`. Price: {price_txt}. Cached input billed at {config.OPENAI_CACHED_FACTOR:g} × the input price "
+         f"(`OPENAI_CACHED_FACTOR`). RM at an assumed {a.usd_to_rm} RM/USD.", "",
+         "Method: prompt sizes from the real prompts built for every scenario message "
+         f"({a.chars_per_token} characters per token); output sizes and explanation calls as measured live (table below). "
+         f"The extraction system prompt (master-data reference, ≈ {sys_tokens:,.0f} tokens) is served from OpenAI's prompt cache "
+         "after the first call, as measured. Repeated messages cost nothing (disk cache).", "",
+         "## Measured with the live model", "",
+         "| Call | Calls per 25-day scenario | Input tokens per call (cached) | Output tokens per call | Latency median / max |",
+         "|---|---|---|---|---|",
+         f"| Message extraction | ~{M['ex_calls_per_scenario']} | {M['ex_in']:,} ({M['ex_cached']:,} cached) | {M['ex_out']} | "
+         f"{M['ex_latency_ms'][0] / 1000:.1f} s / {M['ex_latency_ms'][1] / 1000:.1f} s |",
+         f"| Plan explanation | ~{M['xp_calls_per_scenario']} | {M['xp_in']} | {M['xp_out']} | "
+         f"{M['xp_latency_ms'][0] / 1000:.1f} s / {M['xp_latency_ms'][1] / 1000:.1f} s |", "",
          "## Per scenario (25 working days)", "",
-         "| Scenario | Messages | Extraction calls | Input tokens | Output tokens | " + " | ".join(f"{x} USD (worst / best)" for x in MODELS) + " |",
-         "|---|---|---|---|---|" + "---|" * len(MODELS)]
-    totals = defaultdict(lambda: [0.0, 0.0])
+         "| Scenario | Messages | Extraction calls | Explanation calls | Input tokens (cached) | Output tokens | USD |",
+         "|---|---|---|---|---|---|---|"]
     for r in rows:
-        ex_calls = r["days"] * a.replans_per_day
-        ex_in, ex_out = ex_calls * (EXPLAIN_FACTS_CHARS / a.chars_per_token), ex_calls * (EXPLAIN_OUT_TOKENS + THINK_TOKENS)
-        sys_ex = tok(EXPLAIN_SYSTEM)
-        cells = []
-        for model in MODELS:
-            worst = cost(model, r["user_in"] + ex_in, 0, r["calls"] * sys_tokens + ex_calls * sys_ex, r["out"] + ex_out)
-            best = cost(model, r["user_in"] + ex_in, r["calls"] * sys_tokens + ex_calls * sys_ex, 0, r["out"] + ex_out)
-            cells.append(f"{worst:.3f} / {best:.3f}")
-            totals[model][0] += worst / len(rows)
-            totals[model][1] += best / len(rows)
-        tin = r["calls"] * sys_tokens + r["user_in"] + ex_calls * (sys_ex + EXPLAIN_FACTS_CHARS / a.chars_per_token)
-        L.append(f"| {r['name']} | {r['messages']} | {r['calls']} | {tin:,.0f} | {r['out'] + ex_out:,.0f} | " + " | ".join(cells) + " |")
-    L += ["", "## Per day, per scenario and per month (average scenario, worst case)", "",
-          "| Model | Per day | Per 25-day scenario | Per month (22 working days) | Per month at 10× message volume |", "|---|---|---|---|---|"]
-    for model in MODELS:
-        sc_cost = totals[model][0]
-        day = sc_cost / 25
-        L.append(f"| {model} | USD {day:.4f} (RM {day * a.usd_to_rm:.3f}) | USD {sc_cost:.2f} (RM {sc_cost * a.usd_to_rm:.2f}) | "
-                 f"USD {day * 22:.2f} (RM {day * 22 * a.usd_to_rm:.2f}) | USD {day * 220:.2f} (RM {day * 220 * a.usd_to_rm:.2f}) |")
-    M = MEASURED
-    tin = M["ex_calls_per_scenario"] * M["ex_in"] + M["xp_calls_per_scenario"] * M["xp_in"]
-    tcached = M["ex_calls_per_scenario"] * M["ex_cached"]
-    tout = M["ex_calls_per_scenario"] * M["ex_out"] + M["xp_calls_per_scenario"] * M["xp_out"]
-    L += ["", f"## Measured with OpenAI `{M['model']}`", "",
-          "| Call | Calls per 25-day scenario | Input tokens per call (cached) | Output tokens per call | Latency median / max |", "|---|---|---|---|---|",
-          f"| Message extraction | ~{M['ex_calls_per_scenario']} | {M['ex_in']:,} ({M['ex_cached']:,} cached) | {M['ex_out']} | {M['ex_latency_ms'][0] / 1000:.1f} s / {M['ex_latency_ms'][1] / 1000:.1f} s |",
-          f"| Plan explanation | ~{M['xp_calls_per_scenario']} | {M['xp_in']} | {M['xp_out']} | {M['xp_latency_ms'][0] / 1000:.1f} s / {M['xp_latency_ms'][1] / 1000:.1f} s |", "",
-          f"Per scenario ≈ {tin:,} input tokens (of which {tcached:,} served from OpenAI's automatic prompt cache) and {tout:,} output tokens.",
-          f"Cost per scenario (USD) = ({tin - tcached:,} × input price + {tcached:,} × cached-input price + {tout:,} × output price) / 1,000,000."]
-    pin, pout = config.price(M["model"]) if config.LLM_MODEL == M["model"] else (0.0, 0.0)
-    if pin or pout:
-        usd = ((tin - tcached) * pin + tcached * pin * config.OPENAI_CACHED_FACTOR + tout * pout) / 1e6
-        L.append(f"With LLM_PRICE_IN={pin}, LLM_PRICE_OUT={pout}: USD {usd:.3f} per scenario, USD {usd / 25 * 22:.3f} "
-                 f"(RM {usd / 25 * 22 * a.usd_to_rm:.2f}) per month.")
-    else:
-        L.append("Set LLM_PRICE_IN and LLM_PRICE_OUT (USD per million tokens from OpenAI's pricing page) and re-run to get the amount.")
-    L += ["", "Notes:",
+        L.append(f"| {r['name']} | {r['messages']} | {r['calls']} | {r['xp_calls']} | {r['tin']:,.0f} ({r['cached']:,.0f}) | "
+                 f"{r['tout']:,.0f} | {r['usd']:.4f} |")
+    avg = sum(r["usd"] for r in rows) / max(1, len(rows))
+    day = avg / 25
+    L += ["", "## Per day, per scenario and per month (average scenario)", "",
+          "| | Per day | Per 25-day scenario | Per month (22 working days) | Per month at 10× message volume |", "|---|---|---|---|---|",
+          f"| `{model}` | USD {day:.5f} (RM {day * a.usd_to_rm:.4f}) | USD {avg:.4f} (RM {avg * a.usd_to_rm:.3f}) | "
+          f"USD {day * 22:.4f} (RM {day * 22 * a.usd_to_rm:.3f}) | USD {day * 220:.3f} (RM {day * 220 * a.usd_to_rm:.2f}) |", "",
+          "Notes:",
           "- The AI is a small cost next to the factory costs it affects (one day of a late order is RM 150–1,500).",
           "- Many planners viewing the dashboard add no AI calls: extraction and explanations run once per change on the server and are cached.",
-          "- Cheaper models can be selected with `LLM_MODEL`; re-run `python -m planner.eval_extraction --llm` to confirm parsing accuracy before switching.",
-          "- Replace these estimates with measured `usage` from `output/llm_trace.jsonl` after a run with credentials."]
+          "- Another model can be selected with `LLM_MODEL` (and its prices); re-run `python -m planner.eval_extraction --llm` to confirm "
+          "parsing accuracy before switching.",
+          "- Exact usage of every call is logged in `output/llm_trace.jsonl`."]
+    if not priced:
+        L.insert(2, "**Prices not set: amounts below show 0.**\n")
     out = os.path.join(ROOT, "docs", "cost_estimate.md")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     open(out, "w", encoding="utf-8").write("\n".join(L) + "\n")

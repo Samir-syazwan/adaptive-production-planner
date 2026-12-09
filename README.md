@@ -60,7 +60,7 @@ Requirements: Python 3.10+.
 
 ```
 pip install -r requirements.txt
-cp .env.example .env            # then fill in: AI provider, model, API key, prices, dashboard logins
+cp .env.example .env            # then fill in: OpenAI key and model, prices, dashboard logins
 ```
 
 Start the simulator (port 8090 by default; set `PORT` if it is taken), then the planner with its dashboard:
@@ -94,7 +94,7 @@ All settings come from environment variables or `.env` (see [.env.example](.env.
 
 | Variable | Purpose |
 |---|---|
-| `LLM_PROVIDER`, `LLM_MODEL` | `openai` (with `OPENAI_API_KEY`) or `anthropic` (Claude) |
+| `OPENAI_API_KEY`, `LLM_MODEL` | OpenAI key and model used for message reading and explanations |
 | `LLM_PRICE_IN`, `LLM_PRICE_OUT` | Model price in USD per million tokens, for cost tracking |
 | `DASHBOARD_TOKENS` | Logins: `name:role:token,...` with role `approver` or `viewer` |
 | `SIM_URL` | Simulator address (or pass `--url`) |
@@ -128,4 +128,3 @@ scenarios/    practice + stress scenarios   baseline_client.py   provided baseli
 - Most of the remaining late penalty comes from overseas-only parts with a 15-day lead time (IC-WIFI / IC-WIFI2).
 - The rule extractor was tuned on the practice messages; the AI is expected to handle new wording better, and the two
   cross-check each other.
-- The Claude provider path is tested with a mocked client only; the OpenAI path was measured live.

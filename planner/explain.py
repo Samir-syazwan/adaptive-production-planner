@@ -1,7 +1,7 @@
 """Plan explanations.
 
 - template_explanation(): deterministic, instant, always available. Built only from the plan version's own facts.
-- AIExplainer: rewrites those facts into plain words with Claude (structured output). Guardrail: every number and id
+- AIExplainer: rewrites those facts into plain words with the AI model (OpenAI, structured output). Guardrail: every number and id
   in the AI text must appear in the facts it was given, otherwise the template is used (no invented numbers).
   Cached by a hash of the facts; runs in the background so replanning never waits for it.
 """

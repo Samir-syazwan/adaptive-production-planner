@@ -36,7 +36,7 @@ so the planner can compare any two versions of the day.
 | `planner/service.py` | Event-driven service: listener (auto reconnect), single worker with event coalescing, commit policy, versions and diffs, background AI jobs |
 | `planner/facts_store.py` | Message pipeline: extraction → validation → facts (breakdowns, ECNs, supplier delays, holds, yield), approval holds, rebuild from records |
 | `planner/extract_rules.py` | Deterministic fallback extractor (keywords and patterns from the master data vocabulary) |
-| `planner/llm.py`, `extract_schema.py` | Claude extractor: versioned prompt, strict JSON schema, pydantic validation, grounding checks, disk cache, circuit breaker, trace |
+| `planner/llm.py`, `extract_schema.py` | OpenAI extractor: versioned prompt, strict JSON schema, pydantic validation, grounding checks, disk cache, circuit breaker, trace |
 | `planner/model.py` | Master data, facts, history statistics, day state |
 | `planner/scheduler.py` | Exact replica of the simulator's run rules, priority list scheduler, multi-day projection |
 | `planner/replenish.py` | Time-phased MRP, normal buys and expedite options |
@@ -47,13 +47,13 @@ so the planner can compare any two versions of the day.
 | `planner/evaluate.py`, `eval_extraction.py`, `make_scenarios.py`, `cost_estimate.py` | Evaluation and cost tooling |
 
 Everything except the AI call uses the Python standard library plus Flask (already used by the simulator) and pydantic
-(installed with the Anthropic SDK).
+(installed with the OpenAI SDK).
 
 ## 4. What is AI and what is code, and why
 
 | Task | Done by | Why |
 |---|---|---|
-| Turning free-text messages (English/Malay, vague, hostile) into structured facts | **AI** (OpenAI or Claude), cross-checked by a rule-based extractor that is also the fallback | Language is varied and ambiguous; rules break on new wording (97 % field accuracy on the text they were written from, 89–93 % on new text); two independent readings catch each other's errors |
+| Turning free-text messages (English/Malay, vague, hostile) into structured facts | **AI** (OpenAI), cross-checked by a rule-based extractor that is also the fallback | Language is varied and ambiguous; rules break on new wording (97 % field accuracy on the text they were written from, 89–93 % on new text); two independent readings catch each other's errors |
 | Judging certainty ("about 2 days", "will update") | **AI** labels it; **code** applies the policy (risk buffer, flag for review) | The label is language; the consequence must be consistent and auditable |
 | Plain-language explanation of each plan | **AI**, checked by code; template fallback | Planners need readable reasons; code guarantees no invented numbers |
 | Scheduling, overtime, purchasing, expedites | **Code** (deterministic optimisation) | Must be exact, fast (< 2 s), reproducible and explainable from numbers; an LLM cannot guarantee feasibility |
@@ -174,7 +174,7 @@ delays in red against the promised day), projected stock after today's buys, day
 - **Write protection:** approver role plus a custom request header on every change (cross-site request forgery guard);
   audit log of every human action.
 - **Browser hardening:** strict Content-Security-Policy (no inline scripts or styles), all data rendered as text.
-- **Secrets:** only in environment variables or `factory-sim/.env` (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY`, `DASHBOARD_TOKENS`,
+- **Secrets:** only in environment variables or `factory-sim/.env` (`OPENAI_API_KEY`, `DASHBOARD_TOKENS`,
   `DASHBOARD_SECRET`); the `.env` file stays out of version control and hand-ins, and the dashboard never reads a `.env`
   from parent folders.
 - **Prompt injection:** message text is sanitised, wrapped as data and never treated as instructions; output is a fixed
@@ -203,10 +203,10 @@ delays in red against the promised day), projected stock after today's buys, day
 | Tool calls / structured output | `output_config.format` JSON schema (strict: every field required, nulls when unused); no free-form tool use |
 | Validation | pydantic model; master-data checks; grounding of ids in the message text; number/id grounding for explanations |
 | Guardrails | Injection detection, approval holds, fixed schema, AI cannot act; explanations rejected if they contain unknown numbers |
-| Retries | SDK retries with back-off; circuit breaker; refusal / max-token stops handled as failures; server-side model fallback enabled |
+| Retries | SDK retries with back-off; circuit breaker; refusals, length and content-filter stops handled as failures (rule extractor takes over) |
 | Tracing | `output/llm_trace.jsonl`, one line per AI call (extraction and explanation): time, kind, prompt version, model, provider, message ids or plan version, tokens, cost, latency, request id, accepted/rejected, errors |
-| Caching | Disk cache keyed by prompt version + model + day + message text; prompt caching on the system prompt |
-| Model / provider | `LLM_PROVIDER=anthropic` (default, `claude-opus-5-5` at effort `low`) or `LLM_PROVIDER=openai` with `OPENAI_API_KEY` and `LLM_MODEL`; same prompts, schema, validation and fallbacks for both |
+| Caching | Disk cache keyed by prompt version + model + day + message text; OpenAI's automatic prompt caching serves the fixed system prompt (measured) |
+| Model | OpenAI (`OPENAI_API_KEY`), model set with `LLM_MODEL` (measured with `gpt-6-luna`); optional `OPENAI_REASONING_EFFORT` for reasoning models |
 
 ## 12. Response time
 
@@ -248,15 +248,15 @@ python -m planner.evaluate --url http://127.0.0.1:8095                        # 
 python -m planner.eval_extraction [--llm]                                     # message parsing accuracy
 python -m planner.test_pipeline; python -m planner.test_dashboard             # offline tests
 ```
-Environment: `SIM_URL`, `LLM_PROVIDER` (`anthropic` or `openai`), `ANTHROPIC_API_KEY` (or `ant auth login`) or `OPENAI_API_KEY`,
-`LLM_MODEL`, `LLM_EFFORT` (Claude), `OPENAI_REASONING_EFFORT` (OpenAI reasoning models), `LLM_PRICE_IN` / `LLM_PRICE_OUT`
+Environment: `SIM_URL`, `OPENAI_API_KEY`, `LLM_MODEL`, `OPENAI_REASONING_EFFORT` (reasoning models only),
+`LLM_PRICE_IN` / `LLM_PRICE_OUT`
 (USD per million tokens, for cost tracking of models without a built-in price), `LLM_ENABLED`,
 `DASHBOARD_TOKENS`, `DASHBOARD_SECRET`, approval thresholds. Without AI credentials everything still runs on the rule
 extractor and template explanations.
 
 ## 14. Limitations and next steps
 
-- The AI path was measured live with OpenAI (`gpt-6-luna`); the Claude path only with a mocked client. On the practice
+- The AI path was measured live with OpenAI (`gpt-6-luna`). On the practice
   messages the tuned rules are still slightly more accurate than the AI (97.3 % vs 93.8 % field accuracy), so the two
   cross-check each other and disagreements go to a person.
 - Remaining late penalty is mostly long-lead overseas parts (IC-WIFI / IC-WIFI2, 15-day lead): earlier buffer stock for

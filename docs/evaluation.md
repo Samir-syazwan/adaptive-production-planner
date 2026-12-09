@@ -121,7 +121,7 @@ Same 96 messages, same checks, the AI reading every message (`python -m planner.
 
 ## 5. Limitations
 
-- The AI path was measured with OpenAI `gpt-6-luna` only; the Claude path is tested with a mocked client. At USD 0.10 / 0.50
+- The AI path was measured with OpenAI `gpt-6-luna` only. At USD 0.10 / 0.50
   per million input / output tokens the AI costs about USD 0.012 per 25-day scenario (about RM 0.04 a month at practice
   message volume); details in [cost_estimate.md](cost_estimate.md).
 - The rule extractor was written after reading the practice messages; the held-out first run (88.6–97.1 % field

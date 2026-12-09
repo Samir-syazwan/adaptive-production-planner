@@ -1,5 +1,5 @@
 """LLM message extractor with structured output, caching, retries, a circuit breaker and JSONL tracing.
-Provider is chosen with LLM_PROVIDER: "anthropic" (Claude, default) or "openai" (OPENAI_API_KEY + LLM_MODEL).
+Uses the OpenAI API (OPENAI_API_KEY + LLM_MODEL).
 It only turns text into fields; it never decides or submits anything."""
 import hashlib
 import json
@@ -84,7 +84,7 @@ class DiskCache:
 class LLMExtractor:
     def __init__(self, master, client=None):
         self.m = master
-        self.provider = config.LLM_PROVIDER
+        self.provider = "openai"
         self.model = config.LLM_MODEL
         self.system = build_system(master)
         self.cache = DiskCache(os.path.join(config.OUTPUT_DIR, "llm_cache.json"))
@@ -94,14 +94,10 @@ class LLMExtractor:
         self.client, self.reason = client, None
         if client is None and config.LLM_ENABLED:
             try:
-                if self.provider == "openai":
-                    if not self.model:
-                        raise ValueError("set LLM_MODEL to the OpenAI model to use")
-                    import openai
-                    self.client = openai.OpenAI(timeout=config.LLM_TIMEOUT, max_retries=config.LLM_RETRIES)  # reads OPENAI_API_KEY
-                else:
-                    import anthropic
-                    self.client = anthropic.Anthropic(timeout=config.LLM_TIMEOUT, max_retries=config.LLM_RETRIES)
+                if not self.model:
+                    raise ValueError("set LLM_MODEL to the OpenAI model to use")
+                import openai
+                self.client = openai.OpenAI(timeout=config.LLM_TIMEOUT, max_retries=config.LLM_RETRIES)  # reads OPENAI_API_KEY
             except Exception as e:  # SDK missing, no credentials, no model
                 self.reason = f"LLM unavailable ({self.provider}): {e.__class__.__name__}: {str(e)[:80]}"
         elif not config.LLM_ENABLED:
@@ -122,7 +118,7 @@ class LLMExtractor:
     def _cost(self, u):
         """USD. Prices from config (or LLM_PRICE_IN / LLM_PRICE_OUT); 0 if the model's price is unknown."""
         pin, pout = config.price(self.model)
-        read_f, write_f = (config.OPENAI_CACHED_FACTOR, 1.0) if self.provider == "openai" else (0.1, 1.25)
+        read_f, write_f = config.OPENAI_CACHED_FACTOR, 1.0
         return ((u["input_tokens"] + write_f * u["cache_write"] + read_f * u["cache_read"]) * pin + u["output_tokens"] * pout) / 1e6
 
     def account(self, usage):
@@ -137,35 +133,21 @@ class LLMExtractor:
         """One structured-output call. Returns (json_text, usage, served_model, request_id); raises on refusal,
         truncation or API errors. usage = input_tokens (uncached), output_tokens, cache_read, cache_write."""
         max_tokens = max_tokens or config.LLM_MAX_TOKENS
-        if self.provider == "openai":
-            kw = dict(model=self.model, max_completion_tokens=max_tokens,
-                      messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                      response_format={"type": "json_schema", "json_schema": {"name": name, "schema": schema, "strict": True}})
-            if config.OPENAI_REASONING_EFFORT:  # only for reasoning models
-                kw["reasoning_effort"] = config.OPENAI_REASONING_EFFORT
-            resp = self.client.chat.completions.create(**kw)
-            ch = resp.choices[0]
-            if getattr(ch.message, "refusal", None):
-                raise RuntimeError("refusal")
-            if ch.finish_reason in ("length", "content_filter"):
-                raise RuntimeError(f"finish_reason={ch.finish_reason}")
-            u = resp.usage
-            cached = (getattr(u.prompt_tokens_details, "cached_tokens", 0) or 0) if u.prompt_tokens_details else 0
-            usage = dict(input_tokens=u.prompt_tokens - cached, output_tokens=u.completion_tokens, cache_read=cached, cache_write=0)
-            return ch.message.content, usage, resp.model, getattr(resp, "_request_id", None)
-        kw = dict(model=self.model, max_tokens=max_tokens,
-                  system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                  messages=[{"role": "user", "content": user}],
-                  output_config={"effort": config.LLM_EFFORT, "format": {"type": "json_schema", "schema": schema}})
-        if self.model in config.LLM_FALLBACK_MODELS:  # server-side fallback if the model declines
-            kw.update(betas=["server-side-fallback-2026-07-01"], fallbacks="default")
-        resp = self.client.beta.messages.create(**kw)
-        if resp.stop_reason in ("refusal", "max_tokens"):
-            raise RuntimeError(f"stop_reason={resp.stop_reason}")
+        kw = dict(model=self.model, max_completion_tokens=max_tokens,
+                  messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                  response_format={"type": "json_schema", "json_schema": {"name": name, "schema": schema, "strict": True}})
+        if config.OPENAI_REASONING_EFFORT:  # only for reasoning models
+            kw["reasoning_effort"] = config.OPENAI_REASONING_EFFORT
+        resp = self.client.chat.completions.create(**kw)
+        ch = resp.choices[0]
+        if getattr(ch.message, "refusal", None):
+            raise RuntimeError("refusal")
+        if ch.finish_reason in ("length", "content_filter"):
+            raise RuntimeError(f"finish_reason={ch.finish_reason}")
         u = resp.usage
-        usage = dict(input_tokens=u.input_tokens, output_tokens=u.output_tokens,
-                     cache_read=getattr(u, "cache_read_input_tokens", 0) or 0, cache_write=getattr(u, "cache_creation_input_tokens", 0) or 0)
-        return next(b.text for b in resp.content if b.type == "text"), usage, getattr(resp, "model", self.model), getattr(resp, "_request_id", None)
+        cached = (getattr(u.prompt_tokens_details, "cached_tokens", 0) or 0) if u.prompt_tokens_details else 0
+        usage = dict(input_tokens=u.prompt_tokens - cached, output_tokens=u.completion_tokens, cache_read=cached, cache_write=0)
+        return ch.message.content, usage, resp.model, getattr(resp, "_request_id", None)
 
     def extract(self, msgs, today, last_day):
         """Return ({msg_id: MessageFacts}, meta). Messages missing from the result must go to the fallback."""
@@ -202,7 +184,7 @@ class LLMExtractor:
             self.fail_streak += 1
             self.totals["failures"] += 1
             if e.__class__.__name__ in ("AuthenticationError", "PermissionDeniedError") or "credential" in str(e).lower():
-                hint = "check OPENAI_API_KEY" if self.provider == "openai" else "set ANTHROPIC_API_KEY or run `ant auth login`"
+                hint = "check OPENAI_API_KEY"
                 self.open_until, self.reason = float("inf"), f"LLM unavailable: {e.__class__.__name__} ({hint})"
             elif self.fail_streak >= config.LLM_BREAKER_FAILS:
                 self.open_until = time.time() + config.LLM_BREAKER_SECONDS

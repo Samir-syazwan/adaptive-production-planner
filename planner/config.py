@@ -27,29 +27,23 @@ EXPEDITE_COVER_DAYS = 3          # an expedite covers shortages for at most this
 OT_STEP = 60                     # overtime search step in minutes
 EXPEDITE_BUDGET_S = float(os.getenv("EXPEDITE_BUDGET_S", "1.0"))  # time budget (from replan start) for the expedite search
 
-# LLM message extraction. Credentials come from the SDK's normal sources (ANTHROPIC_API_KEY or `ant auth login`).
+# AI message extraction and explanations (OpenAI). Credentials: OPENAI_API_KEY in the environment or .env.
 LLM_ENABLED = os.getenv("LLM_ENABLED", "1") == "1"
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "anthropic").lower()          # anthropic | openai
-LLM_MODEL = os.getenv("LLM_MODEL", "claude-opus-5-5" if LLM_PROVIDER == "anthropic" else "")  # OpenAI: set it explicitly
-OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "")       # e.g. "low", only for OpenAI reasoning models
+LLM_MODEL = os.getenv("LLM_MODEL", "")                                  # required, e.g. the model your account uses
+OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "")       # e.g. "low", only for reasoning models
 OPENAI_CACHED_FACTOR = float(os.getenv("OPENAI_CACHED_FACTOR", "1.0"))  # price share of cached input; 1.0 = no discount assumed
-LLM_EFFORT = os.getenv("LLM_EFFORT", "low")
 LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "16000"))
 LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "60"))
 LLM_RETRIES = int(os.getenv("LLM_RETRIES", "2"))
 LLM_BREAKER_FAILS = 3            # consecutive failures before the LLM is skipped ...
 LLM_BREAKER_SECONDS = 300        # ... for this long (rule extractor takes over)
-LLM_FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"}
-LLM_PRICES = {  # USD per million tokens (input, output)
-    "claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50), "claude-fable-5-2": (8.0, 40.0)}
 
 
 def price(model):
-    """(input, output) USD per million tokens. LLM_PRICE_IN / LLM_PRICE_OUT set the price of the configured LLM_MODEL
-    (needed for OpenAI models, whose prices are not built in)."""
+    """(input, output) USD per million tokens for the configured LLM_MODEL, from LLM_PRICE_IN / LLM_PRICE_OUT."""
     if model == LLM_MODEL and os.getenv("LLM_PRICE_IN") and os.getenv("LLM_PRICE_OUT"):
         return float(os.getenv("LLM_PRICE_IN")), float(os.getenv("LLM_PRICE_OUT"))
-    return LLM_PRICES.get(model, (0.0, 0.0))
+    return 0.0, 0.0
 
 
 AUTO_APPLY_SUSPICIOUS = os.getenv("AUTO_APPLY_SUSPICIOUS", "0") == "1"
