@@ -8,7 +8,14 @@ a planner what changed and what needs a human decision.
 Built for SHRDC-EEP Capstone 3. The original assignment brief is in [docs/ASSIGNMENT.md](docs/ASSIGNMENT.md); the factory
 simulator (`app/`), data (`history/`, `scenarios/practice*.json`) and `baseline_client.py` were provided with it.
 
-![Planner dashboard](docs/screens/1_overview.png)
+## Demo
+
+[![Watch the Kenari Planner demo (2:53)](docs/demo/demo_thumbnail.jpg)](docs/demo/kenari_planner_demo.mp4)
+
+A 3-minute walkthrough with captions (1080p): signing in, approving and rejecting plan decisions, the six dashboard
+pages, a live WhatsApp message in Malay that triggers a re-plan, a prompt-injection message being held for review, a
+dry-run check, and the plan being committed as the next day starts. Click the image to play it, or
+[download the video](docs/demo/kenari_planner_demo.mp4).
 
 ## Results
 
