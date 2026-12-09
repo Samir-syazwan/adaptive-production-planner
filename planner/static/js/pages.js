@@ -9,7 +9,7 @@ const COST_CATS = [
 const costItems = (cost) => COST_CATS.map(([k, label, color]) => ({ label, color, value: cost ? cost[k] || 0 : 0 }));
 
 function kpiCard({ label, value, sub, kind, go, tip }) {
-  return h("button", { class: "kpi", type: "button", onclick: go, "data-tip": tip },
+  return h(go ? "button" : "div", { class: "kpi", type: go ? "button" : null, onclick: go, "data-tip": tip },
     h("span", { class: "label" }, h("span", { text: label }), kind ? tag(kind) : null), h("span", { class: "value", text: value }), h("span", { class: "sub", text: sub }));
 }
 
@@ -23,27 +23,36 @@ export function overview(S, ui, act) {
       sub: isNum(K.orders_total) ? `of ${num(K.orders_total)} orders received` : "No orders completed yet", tip: "Orders completed by their due day, as a share of all orders" }),
     kpiCard({ label: "Completed orders", value: num(K.orders_done), kind: "actual", go: () => act.go("reports"),
       sub: isNum(K.late_days) ? `${num(K.late_days)} late day${K.late_days === 1 ? "" : "s"} so far` : NA }),
-    kpiCard({ label: "Open orders", value: num(K.open_orders), go: () => act.go("production", { filter: K.late_orders ? "late" : "at_risk" }),
-      sub: `${K.late_orders} late · ${K.at_risk_orders} at risk`, tip: "Open the job order queue filtered to the orders that need attention" }),
+    kpiCard({ label: "Open orders", value: num(K.open_orders), go: () => act.go("production", { filter: "all" }),
+      sub: `${K.late_orders} late · ${K.at_risk_orders} at risk`, tip: "View all open orders in the production queue" }),
     kpiCard({ label: "Shortage risks", value: num(K.shortage_risks), kind: "forecast", go: () => act.go("materials"),
-      sub: "materials still short after today's buys", tip: "Materials projected to run out even after today's purchases" }));
+      sub: "materials projected to run short after purchases", tip: "Materials projected to run out even after today's purchases" }));
 
   const hist = S.history || [];
   const costTrend = lineChart([{ name: "Total cost (actual)", color: "var(--series-1)", points: hist.map((x) => ({ x: x.day, y: x.total_cost })) }],
     { height: 170, yFmt: (v) => "RM " + num(v / 1000, 0) + "k" });
 
-  const alerts = buildAlerts(S, act);
+  const [priority, ...others] = buildAlerts(S, act);
   const rec = S.explanation;
   return [
+    h("section", { class: "briefing", "aria-labelledby": "briefing-title" },
+      h("div", { class: "briefing-head", "data-level": priority?.kind || "clear" },
+        icon(priority ? "alert" : "machines"),
+        h("div", { class: "briefing-copy" },
+          h("p", { text: dayTxt(H.day) + " · " + (priority ? priority.kind === "critical" ? "Critical alert" : "Warning" : "Factory briefing") }),
+          h("h2", { id: "briefing-title", text: priority?.text || "No active alerts" })),
+        priority?.go ? h("button", { class: "briefing-action", type: "button", onclick: priority.go, text: priority.label }) : null),
+      others.length ? h("ul", { class: "list", "aria-label": "Other active alerts" }, ...others.map((item) =>
+        h("li", { class: "alert-row" }, chip(item.kind, item.kind === "critical" ? "Critical" : "Warning"),
+          h("span", { class: "txt", text: item.text }),
+          item.go ? h("button", { class: "link", type: "button", onclick: item.go, text: item.label }) : null))) : null),
     kpis,
     h("div", { class: "grid g-2" },
       card("Operating cost breakdown", h("span", { class: "kind-legend" }, tag("actual"), h("span", { text: "RM, to date" })), stackedBar(costItems(K.cost))),
       card("Cost trend", "RM at the end of each working day", costTrend || empty("The trend appears after the first working day is completed."))),
-    h("div", { class: "grid g-2-1" },
-      card("Factory status", h("button", { class: "btn sm ghost", type: "button", text: "Machine monitoring →", onclick: () => act.go("machines") }),
+    card("Factory status", h("button", { class: "btn sm ghost", type: "button", text: "Machine monitoring →", onclick: () => act.go("machines") }),
         h("div", { class: "stations" }, ...S.stations.map((st) => stationTile(st, act)))),
-      card("Critical alerts", `${alerts.length} item(s)`, alerts.length ? h("ul", { class: "list" }, ...alerts) : empty("No critical alerts. The plan is on track."))),
-    card("AI recommendations", h("span", { class: "kind-legend" }, tag(rec && rec.source === "ai" ? "ai" : "planned", rec && rec.source === "ai" ? "AI summary" : "Planner summary")),
+    card("Today’s plan", h("span", { class: "kind-legend" }, tag(rec && rec.source === "ai" ? "ai" : "planned", rec && rec.source === "ai" ? "AI summary" : "Planner summary")),
       rec ? h("div", { class: "summary" }, h("h3", { text: rec.headline }), h("ul", {}, ...rec.bullets.slice(0, 7).map((b) => h("li", { text: b })))) : empty("No plan yet."),
       S.decisions.length ? h("div", { class: "toolbar", style: { marginTop: "12px", marginBottom: 0 } },
         h("span", { class: "muted small", text: `${S.decisions.length} decision(s) in today's plan.` }),
@@ -60,17 +69,16 @@ function stationTile(st, act) {
 
 function buildAlerts(S, act) {
   const rows = [];
-  const row = (kind, text, go, label) => h("li", { class: "alert-row" }, chip(kind, kind === "critical" ? "Critical" : "Warning"),
-    h("span", { class: "txt", text }), go ? h("button", { class: "link", type: "button", text: label || "View →", onclick: go }) : null);
-  for (const a of S.approvals.filter((x) => x.status === "pending")) rows.push(row("warning", a.kind === "fact" ? `Held message needs review: ${a.text}` : `Needs approval: ${a.text}`, () => act.openDecisions(), "Decide →"));
+  const row = (kind, text, go, label) => ({ kind, text, go, label });
+  for (const a of S.approvals.filter((x) => x.status === "pending")) rows.push(row("warning", a.kind === "fact" ? `Held message needs review: ${a.text}` : `Needs approval: ${a.text}`, () => act.openDecisions(), "Review decision"));
   const late = S.orders.filter((o) => o.status === "late");
-  if (late.length) rows.push(row("critical", `${late.length} order(s) past due: ${late.slice(0, 4).map((o) => o.id).join(", ")}${late.length > 4 ? "…" : ""}`, () => act.go("production", { filter: "late" })));
+  if (late.length) rows.push(row("critical", `${late.length} overdue order${late.length === 1 ? "" : "s"}: ${late.slice(0, 4).map((o) => o.id).join(", ")}${late.length > 4 ? "…" : ""}`, () => act.go("production", { filter: "late" }), "View overdue orders"));
   const short = S.materials.filter((m) => m.short_after);
-  if (short.length) rows.push(row("warning", `${short.length} material(s) still short after today's buys: ${short.slice(0, 4).map((m) => m.id).join(", ")}`, () => act.go("materials", { only: true })));
-  for (const st of S.stations.filter((x) => x.status !== "UP")) rows.push(row(st.status === "DOWN" ? "critical" : "warning", `${st.id} ${st.name} is ${st.status.toLowerCase()}${st.back_day ? `, full capacity expected day ${st.back_day}` : ""}`, () => act.go("machines")));
+  if (short.length) rows.push(row("warning", `${short.length} material${short.length === 1 ? "" : "s"} projected to run short: ${short.slice(0, 4).map((m) => m.id).join(", ")}`, () => act.go("materials", { only: true }), "Check materials"));
+  for (const st of S.stations.filter((x) => x.status !== "UP")) rows.push(row(st.status === "DOWN" ? "critical" : "warning", `${st.id} ${st.name} is ${st.status.toLowerCase()}${st.back_day ? `, full capacity expected day ${st.back_day}` : ""}`, () => act.go("machines"), "Check stations"));
   for (const a of (S.alerts || []).filter((x) => x.kind === "plan_missed").slice(-2)) rows.push(row("critical", a.text));
   if (S.header.ai.enabled && !S.header.ai.available) rows.push(row("warning", "AI message reading is unavailable; the rule-based reader is in use."));
-  return rows;
+  return rows.sort((a, b) => Number(b.kind === "critical") - Number(a.kind === "critical"));
 }
 
 // ======================================================================= 2. Production planning
@@ -95,7 +103,7 @@ export function production(S, ui, act) {
     "aria-sort": st.sort === key ? "descending" : null, text: label + (st.sort === key ? " ▾" : "") });
   const table = h("table", { class: "t" },
     h("thead", {}, h("tr", {}, th("Risk", "risk"), th("Order", "order"), th("Product", "product"), th("Qty", "qty", "num"), th("Remaining", "remaining", "num"),
-      th("Due", "due"), th("Late penalty", "penalty", "num"), th("WIP by station (actual)"), th("Projected finish", "finish"), th("Planned today"), th("Why"))),
+      th("Due", "due"), th("Late penalty", "penalty", "num"), th("Work in progress by station"), th("Projected finish", "finish"), th("Planned today"), th("Why"))),
     h("tbody", {}, ...(rows.length ? rows.map((o) => h("tr", {},
       h("td", {}, chip(o.status)), h("td", { class: "nowrap" }, h("strong", { text: o.id }), " ", o.rush ? h("span", { class: "tag", text: "Rush" }) : null),
       h("td", { "data-tip": o.product_name, text: o.product }), h("td", { class: "num", text: num(o.qty) }), h("td", { class: "num", text: num(o.remaining) }),
@@ -236,7 +244,7 @@ export function decisionList(S, act, approver) {
     if (a.kind === "decision") {
       badge = a.status === "approved" ? chip("good", "Approved") : chip("warning", { expedite: "Expedite", overtime: "Overtime", purchases: "Purchases" }[a.type] || "Decision");
       if (approver && !locked && a.status !== "approved") buttons = h("span", { class: "actions" },
-        h("button", { class: "btn sm primary", type: "button", text: "Approve", onclick: () => act.decide(a.id, "approve") }),
+        h("button", { class: "btn sm approve", type: "button", text: "Approve", onclick: () => act.decide(a.id, "approve") }),
         h("button", { class: "btn sm danger", type: "button", text: "Reject", "data-tip": a.reject_effect, onclick: () => act.decide(a.id, "reject") }));
     } else if (a.kind === "fact") {
       badge = chip("warning", "Held message");
@@ -258,7 +266,7 @@ export function decisionList(S, act, approver) {
     rows.length ? h("ul", { class: "list" }, ...rows) : h("p", { class: "muted small", text: "Nothing needs a human decision right now." }),
     rejected.length ? h("div", {}, h("div", { class: "muted small", style: { margin: "4px 0 6px" }, text: "Rejected today (removed from the plan)" }), h("ul", { class: "list" }, ...rejected)) : null,
     approver && !locked && pendingDecisions ? h("div", { class: "toolbar", style: { margin: 0 } },
-      h("button", { class: "btn primary", type: "button", text: `Approve all (${pendingDecisions})`, onclick: act.approve }),
+      h("button", { class: "btn approve", type: "button", text: `Approve all (${pendingDecisions})`, onclick: act.approve }),
       h("span", { class: "muted small", text: H.require_approval ? "The plan is held until every decision is approved or rejected." : "Auto-commit is on: approval is advisory in this run." })) : null,
     locked && pendingDecisions ? h("p", { class: "muted small", text: "Today's plan is already committed; these decisions can no longer be changed." }) : null);
 }
@@ -345,7 +353,7 @@ export function reports(S) {
       kpiCard({ label: "On-time delivery", value: pct(K.on_time_pct), kind: "actual", sub: `${num(K.orders_done)} completed` }),
       kpiCard({ label: "Late days", value: num(K.late_days), kind: "actual", sub: "summed over completed orders" }),
       kpiCard({ label: "Shortage events", value: num(K.shortage_events), kind: "actual", sub: "runs cut for missing material" }),
-      kpiCard({ label: "Replan time (p95)", value: isNum(L.p95) ? `${num(L.p95)} ms` : NA, sub: isNum(L.replans) ? `${L.within_target}/${L.replans} within 2 s target` : "" })),
+      kpiCard({ label: "Replan time (95th percentile)", value: isNum(L.p95) ? `${num(L.p95)} ms` : NA, sub: isNum(L.replans) ? `${L.within_target}/${L.replans} within 2 s target` : "" })),
     h("div", { class: "grid g-2" },
       card("Cost breakdown", h("span", { class: "kind-legend" }, tag("actual"), h("span", { text: "RM, to date" })), stackedBar(costItems(K.cost))),
       card("Replanning time", "milliseconds from event to new plan", latChart || empty("No replans yet."))),
