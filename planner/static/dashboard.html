@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kenari Planner</title>
+  <link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body>
+  <div id="login" class="login hidden">
+    <form id="login-form" class="login-card" autocomplete="off">
+      <h1>Kenari Planner</h1>
+      <p class="muted">Production and material planning. Enter your access token.</p>
+      <label for="token">Access token</label>
+      <input id="token" type="password" required minlength="12">
+      <button type="submit">Sign in</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </div>
+
+  <div id="app" class="hidden">
+    <header class="topbar">
+      <div class="brand">Kenari Planner</div>
+      <div class="kpis" id="kpis"></div>
+      <div class="user">
+        <span id="conn" class="conn"></span>
+        <span id="who" class="muted"></span>
+        <button id="btn-replan" class="ghost approver-only" type="button">Replan now</button>
+        <button id="btn-logout" class="ghost" type="button">Log out</button>
+      </div>
+    </header>
+
+    <section id="approvals" class="approvals hidden" aria-live="polite"></section>
+
+    <main class="grid">
+      <section class="panel p-changes">
+        <div class="panel-head"><h2>What changed</h2><span class="muted" id="changes-sub"></span></div>
+        <div id="explain" class="explain" aria-live="polite"></div>
+        <div class="compare">
+          <span class="muted">Compare plan</span>
+          <select id="ver-a" aria-label="Before version"></select>
+          <span aria-hidden="true">→</span>
+          <select id="ver-b" aria-label="After version"></select>
+        </div>
+        <div id="diff" class="diff"></div>
+        <h3>Order book changes today</h3>
+        <ol id="order-changes" class="changes order-changes"></ol>
+        <h3>Messages and extracted facts</h3>
+        <ol id="changes" class="changes"></ol>
+      </section>
+
+      <section class="panel p-machines">
+        <div class="panel-head"><h2>Machine status</h2><span class="muted">capacity in minutes · next 7 days</span></div>
+        <div id="stations" class="stations"></div>
+      </section>
+
+      <section class="panel p-jobs">
+        <div class="panel-head">
+          <h2>Job order queue</h2>
+          <div class="filters" id="order-filters" role="group" aria-label="Filter orders"></div>
+        </div>
+        <div class="table-wrap"><table id="orders" class="table"></table></div>
+        <h3 id="plan-title">Plan per station</h3>
+        <div id="station-plan" class="station-plan"></div>
+      </section>
+
+      <section class="panel p-materials">
+        <div class="panel-head">
+          <h2>Material needs</h2>
+          <label class="toggle"><input type="checkbox" id="mat-only" checked> Only shortages, buys and delays</label>
+        </div>
+        <div class="table-wrap"><table id="materials" class="table"></table></div>
+      </section>
+    </main>
+    <footer class="foot muted" id="foot"></footer>
+  </div>
+  <div id="tooltip" class="tooltip hidden" role="tooltip"></div>
+  <script src="/static/dashboard.js"></script>
+</body>
+</html>
