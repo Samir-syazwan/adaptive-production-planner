@@ -118,15 +118,15 @@ fact, dry run, login) is written to `output/audit.jsonl` with the user and day. 
 
 ## 8. Planner visibility (section 4b): Kenari Planner control tower
 
-**Kenari Planner · Intelligent Manufacturing Control Tower** (Kenari Electronics Sdn Bhd; "Plan smarter. Adapt faster.
-Produce better."). A web application with a collapsible sidebar and six pages, updated live over server-sent events
+**Kenari Planner · Intelligent Manufacturing Control Tower** (Kenari Electronics Sdn Bhd; "Track orders, spot shortages and review
+today’s production plan."), in a plum, lavender and violet theme. A web application with a collapsible sidebar and six pages, updated live over server-sent events
 (polling as a fallback). Every number comes from the simulator API or the planner's own results; nothing is invented, and
 missing values show "—". Values are tagged by kind: **Actual** (reported by the simulator), **Planned** (today's plan),
 **Forecast** (planner projection) and **AI-estimated** (facts read from messages).
 
 | Page | What the planner sees | Why it matters |
 |---|---|---|
-| **Overview** | KPI cards (total cost, on-time delivery, completed and open orders, shortage risks) that drill into the relevant page; cost breakdown and trend; six-station status; critical alerts with links; AI recommendations | One glance tells whether the day is on track and where to act first |
+| **Overview** | Alert briefing at the top (the most urgent alert first, with one action button, and the other alerts listed with links); KPI cards (total cost, on-time delivery, completed and open orders, shortage risks) that drill into the relevant page; cost breakdown and trend; six-station status; today’s plan summary; decisions pop-up for approvers | One glance tells whether the day is on track and where to act first |
 | **Production Planning** | Job order queue with search, filters and sorting (risk, due day, penalty, remaining units), WIP along each product's own route, projected finish and the reason it is late; Gantt timeline of today's runs and setups per station with capacity and overtime windows; bottlenecks, incomplete orders and dry-run conflicts | Shows what runs where today, which orders slip and why |
 | **Material & Inventory** | Stock, demand (orders + forecast), incoming, projected balance and shortage days; click a row for the projection chart, promised vs estimated arrivals (supplier delays from messages), supplier options (lead time, MOQ, multiple, unit price), affected orders and the reason and estimated cost of each purchase | Purchasing acts on lead times and real arrivals, and needs the reason behind each buy |
 | **Machine Monitoring** | Each station's status, available (estimated when degraded), planned, remaining, overtime, setups, nominal capacity, 7-day capacity from messages, recovery date, and executed minutes from the simulator when reported (manual clock) | Capacity is the main constraint; estimated and actual values are kept apart |
@@ -135,11 +135,13 @@ missing values show "—". Values are tagged by kind: **Actual** (reported by th
 
 States and design rules: loading skeletons, empty states, error, stale-data and disconnected banners; plain business
 language with units (RM, minutes, units, working days); status colours reserved (green healthy, amber warning, red
-critical, grey unavailable) and always paired with a label; one blue for single-series charts and a fixed categorical order
+critical, grey unavailable) and always paired with a label; one violet for single-series charts and a fixed categorical order
 for cost categories; light and dark themes (toggle, remembered); responsive down to phone width; all message text is
 rendered as plain text (untrusted data); a committed auto-mode plan is never resubmitted.
 
-### Screens (HD, Microsoft Edge at 2×; `stress_breakdowns`, day 8, OpenAI on, with a rush order, a quantity change and a hostile message injected)
+### Screens (HD, Microsoft Edge at 2×; `stress_breakdowns`, day 9, OpenAI on)
+
+A captioned video walkthrough is in [demo/kenari_planner_demo.mp4](demo/kenari_planner_demo.mp4).
 
 ![Sign in](screens/0_login.png)
 
@@ -156,6 +158,8 @@ rendered as plain text (untrusted data); a committed auto-mode plan is never res
 ![Reports & Analytics](screens/6_reports.png)
 
 ![Overview, dark mode](screens/7_overview_dark.png)
+
+![Decisions pop-up on the Overview: approve or reject each decision](screens/8_decisions_popup.png)
 
 ## 9. Security
 
