@@ -13,11 +13,9 @@ simulator (`app/`), data (`history/`, `scenarios/practice*.json`) and `baseline_
 https://github.com/user-attachments/assets/7cf0710f-f111-4589-b59e-7742fa290ce3
 
 
-
 A 3-minute walkthrough with captions (1080p): signing in, approving and rejecting plan decisions, the six dashboard
 pages, a live WhatsApp message in Malay that triggers a re-plan, a prompt-injection message being held for review, a
-dry-run check, and the plan being committed as the next day starts. Click the image to play it, or
-[download the video](docs/demo/kenari_planner_demo.mp4).
+dry-run check, and the plan being committed as the next day starts.
 
 ## Results
 
