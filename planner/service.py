@@ -28,7 +28,8 @@ from .llm import LLMExtractor
 from .model import Ctx, History, Master
 
 TARGET_MS = 2000
-REPLAN_EVENTS = {"startup", "reconnect", "day_started", "event_injected", "reset", "manual", "facts_changed", "fact_approved", "fact_rejected", "plan_approved"}  # first "hello" = connected only
+REPLAN_EVENTS = {"startup", "reconnect", "day_started", "event_injected", "reset", "manual", "facts_changed", "fact_approved", "fact_rejected", "plan_approved",
+                 "decision_rejected", "decision_restored"}  # first "hello" = connected only
 
 
 def commit_margin(day_seconds):
@@ -93,6 +94,7 @@ class PlannerService:
             self.history = []          # one snapshot per completed day (kept by the planner, not the simulator)
             self.last_result = None    # what the simulator returned for the last committed plan (manual clock only)
             self.dryrun = None         # last on-demand dry-run validation
+            self._new_day_decisions()
             self.finished = False
             self.last_briefing = None
 
@@ -245,12 +247,13 @@ class PlannerService:
             if new_day:
                 self.day, self.versions, self.committed, self.approved = b["day"], [], None, False
                 self.dryrun = None
+                self._new_day_decisions()
             self._set_deadline(b.get("clock"))
             self.last_briefing = b
             changes = self.store.process(b, defer_llm=True)
             order_changes = self._order_changes(b)
             ctx = Ctx(self.master, self.store.facts)
-            plan, expl = make_plan(ctx, self.hist, b)
+            plan, expl = make_plan(ctx, self.hist, b, self.constraints)
             self._order_effects(order_changes, expl, b["day"])
             approvals = expl["approvals"] + [f"{c['id']}: {fl}" for c in changes for fl in c["flags"] if fl.startswith(("Needs", "Possible", "Repair"))]
             ver = dict(n=len(self.versions) + 1, day=b["day"], ts=time.time(), triggers=sorted(set(triggers)), plan=plan,
@@ -260,7 +263,7 @@ class PlannerService:
                        validation_errors=expl["validation_errors"], plan_ms=expl["plan_ms"], warnings=expl.get("warnings", []),
                        expected_runs=expl["expected_runs"], completion=expl.get("completion", {}), materials=expl.get("materials", {}),
                        caps_today=expl.get("caps_today", {}), station_use=expl.get("station_use", {}),
-                       purchase_details=expl.get("purchase_details", []),
+                       purchase_details=expl.get("purchase_details", []), approval_items=expl.get("approval_items", []),
                        advisory=self.committed is not None)  # after commit: shows the effect, cannot change today
             ver["order_changes"] = order_changes
             ver["diff"] = plan_diff(self.versions[-1] if self.versions else None, ver)
@@ -397,9 +400,50 @@ class PlannerService:
         self._notify("dryrun", out)
         return out
 
+    def _new_day_decisions(self):
+        """Approvals and rejections apply to one working day."""
+        self.decisions = {}            # decision id -> "approved" | "rejected"
+        self.rejected = {}             # decision id -> the item as it was when rejected (for the log and undo)
+        self.constraints = dict(no_expedite=set(), no_overtime=False, no_purchases=False)
+
+    def decide(self, item_id, action):
+        """Planner approves, rejects or restores one plan decision. Reject/restore re-optimise the plan."""
+        with self.lock:
+            if action == "restore":
+                item = self.rejected.pop(item_id, None)
+                if item is None:
+                    return dict(ok=False, error="not a rejected decision")
+                self.decisions.pop(item_id, None)
+                self._constrain(item, False)
+            else:
+                cur = {i["id"]: i for i in (self.versions[-1].get("approval_items", []) if self.versions else [])}
+                if item_id not in cur:
+                    return dict(ok=False, error="decision not in the current plan")
+                if self.committed is not None:
+                    return dict(ok=False, error="today's plan is already committed")
+                self.decisions[item_id] = "approved" if action == "approve" else "rejected"
+                if action == "reject":
+                    self.rejected[item_id] = cur[item_id]
+                    self._constrain(cur[item_id], True)
+        if action in ("reject", "restore"):
+            self.trigger("decision_rejected" if action == "reject" else "decision_restored")
+        self._notify("decision", dict(id=item_id, action=action))
+        return dict(ok=True)
+
+    def _constrain(self, item, on):
+        if item["type"] == "expedite":
+            (self.constraints["no_expedite"].add if on else self.constraints["no_expedite"].discard)(item["material"])
+        elif item["type"] == "overtime":
+            self.constraints["no_overtime"] = on
+        elif item["type"] == "purchases":
+            self.constraints["no_purchases"] = on
+
     def approve(self):
+        """Approve all decisions in the current plan."""
         with self.lock:
             self.approved = True
+            for i in (self.versions[-1].get("approval_items", []) if self.versions else []):
+                self.decisions.setdefault(i["id"], "approved")
         self._notify("approved", {"day": self.day})
 
     def approve_fact(self, msg_id):
@@ -437,7 +481,8 @@ class PlannerService:
             ver = self.versions[-1]
             plan = ver["plan"]
             note = None
-            if self.require_approval and ver["approvals"] and not self.approved:
+            blocking = [i for i in ver.get("approval_items", []) if self.decisions.get(i["id"]) != "approved"]
+            if self.require_approval and blocking and not self.approved:
                 if self.clock.get("mode") != "auto":
                     return None  # manual clock: wait for the planner
                 # deadline reached without approval: drop expedites (the decisions that need sign-off), keep the rest

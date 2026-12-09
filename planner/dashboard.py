@@ -162,6 +162,17 @@ def create_app(svc, tokens):
         bump("fact")
         return jsonify(ok=ok)
 
+    @app.post("/api/decisions/<item_id>/<action>")
+    def decision(item_id, action):
+        """Approve, reject (remove from today's plan and replan) or restore one plan decision."""
+        need("approver")
+        if action not in ("approve", "reject", "restore") or len(item_id) > 60:
+            abort(400)
+        out = svc.decide(item_id, action)
+        audit(f"decision_{action}", decision=item_id, ok=out.get("ok"))
+        bump("decision")
+        return jsonify(out), (200 if out.get("ok") else 409)
+
     @app.post("/api/dryrun")
     def dryrun():
         """Validate the latest draft with the simulator's dry run (nothing is committed)."""

@@ -255,3 +255,19 @@ svg text.on-bar { fill: #ffffff; font-size: 11px; font-weight: 600; }
 .app.collapsed { --sbw: 68px; }
 @media (max-width: 1000px) { .app { --sbw: 68px; } }
 @media (max-width: 720px) { .app { background: var(--bg); } }
+
+/* decisions list and pop-up */
+.alert-row.decision { align-items: center; }
+.alert-row .actions { display: inline-flex; gap: 6px; flex: none; }
+.block { display: block; }
+.decisions-btn { border-color: var(--warning); background: var(--warning-soft); font-weight: 600; }
+.modal-root { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; }
+.modal-backdrop { position: absolute; inset: 0; background: rgba(8, 15, 28, .55); }
+.modal { position: relative; width: min(760px, 94vw); max-height: 86vh; display: flex; flex-direction: column; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, .3); }
+.modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 18px 20px 10px; border-bottom: 1px solid var(--border); }
+.modal-head h2 { font-size: 17px; }
+.modal-head p { margin: 4px 0 0; }
+.modal-body { padding: 14px 20px; overflow-y: auto; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--border); }
+@media (max-width: 640px) { .alert-row.decision { flex-wrap: wrap; } .alert-row .actions { width: 100%; justify-content: flex-end; } }

@@ -140,47 +140,62 @@ def _explain(ctx, st, rule, proj, buys, exps, ot, info, base_cost, caps, used):
         if o["due"] <= st.last_day and (done is None or done > o["due"]):
             at_risk.append(dict(order=oid, product=o["product"], due=o["due"], projected=done, penalty_per_day=o["penalty"],
                                 reason=_risk_reason(ctx, st, o, done, info, incoming)))
-    decisions, approvals = [], []
+    decisions, approvals, items = [], [], []   # items: structured decisions a human can approve or reject
     for b in buys:
         decisions.append(f"Buy {b['qty']} {b['material']} from {b['supplier']} (arrives day {b['arrival']}), covers a shortage of {b['short_qty']}.")
     for e in exps:
         decisions.append(f"EXPEDITE {e['qty']} {e['material']} from {e['supplier']} (arrives day {e['arrival']}, premium RM {e['premium']:.0f}).")
         if e["premium"] >= config.APPROVE_EXPEDITE_RM:
             approvals.append(f"Expedite {e['material']} premium RM {e['premium']:.0f}")
+            items.append(dict(id=f"expedite:{e['material']}", type="expedite", material=e["material"], cost=round(e["premium"]),
+                              text=f"Expedite {e['qty']:,} {e['material']} from {e['supplier']} (arrives day {e['arrival']}), premium RM {e['premium']:,.0f}",
+                              reject_effect=f"No expedite of {e['material']} today; the plan is redone without it"))
     for s, v in ot.items():
         decisions.append(f"Overtime {v} min on {s} (RM {v * ctx.m.ot_cost:.0f}).")
     ot_rm = sum(ot.values()) * ctx.m.ot_cost
     if ot_rm >= config.APPROVE_OVERTIME_RM:
         approvals.append(f"Overtime total RM {ot_rm:.0f}")
-    spend = sum(b["qty"] * ctx.m.unit_cost[b["material"]] for b in buys + exps)
+        items.append(dict(id="overtime", type="overtime", cost=round(ot_rm),
+                          text="Overtime " + ", ".join(f"{s} {v} min" for s, v in ot.items()) + f" (RM {ot_rm:,.0f})",
+                          reject_effect="No overtime today; the plan is redone within normal capacity"))
+    spend = sum(b["qty"] * ctx.m.unit_cost[b["material"]] for b in buys)
     if spend >= config.APPROVE_PURCHASE_RM:
         approvals.append(f"Purchase value RM {spend:.0f}")
+        items.append(dict(id="purchases", type="purchases", cost=round(spend),
+                          text=f"{len(buys)} normal purchase(s) worth RM {spend:,.0f}",
+                          reject_effect="Today's normal purchases are held; they are proposed again tomorrow"))
     for r in at_risk:
         if r["projected"] is None:
             warnings.append(f"{r['order']} ({r['product']}) projected not to finish by day {st.last_day}")
     shortages = {m: v for m, v in info.items() if v["first_short"] is not None}
     return dict(day=st.day, rule=rule, projected_penalty=proj.penalty, projected_cost_without_ot=base_cost,
                 at_risk=sorted(at_risk, key=lambda r: r["due"]), shortages=shortages, decisions=decisions, approvals=approvals,
+                approval_items=items,
                 warnings=warnings, completion=proj.completion, materials=info, caps_today=caps, station_use=used, overtime=ot,
                 purchase_details=[{k: p.get(k) for k in ("material", "supplier", "qty", "expedite", "arrival", "short_qty", "premium")}
                                   for p in buys + exps])
 
 
-def make_plan(ctx, hist, briefing):
-    """Return (plan, explanation). Never raises: falls back to an EDD plan without purchases on error."""
+def make_plan(ctx, hist, briefing, constraints=None):
+    """Return (plan, explanation). Never raises: falls back to an EDD plan without purchases on error.
+    constraints: decisions a planner rejected today: {no_expedite: {materials}, no_overtime: bool, no_purchases: bool}."""
+    c = constraints or {}
     t0 = time.perf_counter()
     st = build_state(ctx, briefing, hist)
     caps = _caps_today(ctx, st)
     try:
         need = project(ctx, st, "edd", {}, caps, materials=False)
         buys, exp_cands, info = plan_purchases(ctx, hist, st, need.cons)
+        if c.get("no_purchases"):
+            buys = []
+        exp_cands = [lv for lv in exp_cands if lv[0]["material"] not in c.get("no_expedite", ())]
         st_b = add_arrivals(st, buys)
         mat_until = _mat_horizon(ctx, st)
         projs = {r: project(ctx, st_b, r, {}, caps, mat_until) for r in RULES}
         rule = min(projs, key=lambda r: projs[r].cost)
         exps, base = _choose_expedites(ctx, st_b, rule, caps, exp_cands, mat_until, t0 + config.EXPEDITE_BUDGET_S)
         st_e = add_arrivals(st_b, exps)
-        ot, proj = _choose_overtime(ctx, st_e, rule, caps, base, mat_until)
+        ot, proj = ({}, base) if c.get("no_overtime") else _choose_overtime(ctx, st_e, rule, caps, base, mat_until)
         runs, ot, used = _final_schedule(ctx, st_e, rule, caps, ot)
         expl = _explain(ctx, st, rule, proj, buys, exps, ot, info, base.cost, caps, used)
         purchases = [{k: p[k] for k in ("material", "supplier", "qty", "expedite")} for p in buys + exps]
@@ -192,7 +207,7 @@ def make_plan(ctx, hist, briefing):
         runs, _ = schedule_day(ctx, day_st, st.day, caps, prio)
         expl = dict(day=st.day, rule="fallback-edd", error=repr(e), decisions=[], approvals=["Planner fell back to EDD rule"], at_risk=[],
                     shortages={}, warnings=[], completion={}, materials={}, caps_today=caps, station_use={}, overtime={},
-                    purchase_details=[])
+                    purchase_details=[], approval_items=[])
     plan = {"day": st.day, "runs": [{"order": o, "station": s, "qty": int(q)} for o, s, q, _ in runs],
             "overtime": {s: int(v) for s, v in ot.items()}, "purchases": purchases}
     plan, errors = validate(ctx, briefing, plan)

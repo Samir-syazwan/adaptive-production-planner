@@ -89,6 +89,7 @@ def build(svc):
             clock["seconds_left_in_day"] = max(0.0, clock["seconds_left_in_day"] - (time.time() - svc.clock_at))
         llm = svc.llm
         report, history, last_result, dryrun = svc.report, list(svc.history), svc.last_result, svc.dryrun
+        decided, rejected = dict(getattr(svc, "decisions", {})), list(getattr(svc, "rejected", {}).items())
     if b is None or ver is None:
         return dict(ready=False, generated=time.time())
     day, last = b["day"], b["last_day"]
@@ -216,8 +217,16 @@ def build(svc):
     order_changes = [dict(c, version=v["n"], day=v["day"]) for v in reversed(vers) for c in v.get("order_changes", [])]
     versions = [dict(n=v["n"], ts=v["ts"], triggers=v["triggers"], latency_ms=v["latency_ms"], projected_penalty=v["projected_penalty"],
                      at_risk=len(v["at_risk"]), advisory=v["advisory"]) for v in vers]
-    approvals = [dict(kind="plan", text=t) for t in ver["approvals"] if not t.split(":")[0] in pending]
-    approvals += [dict(kind="fact", msg_id=r["id"], text=f"{r['id']} from {r.get('sender')}: {r.get('effect')}") for r in records if r["id"] in pending]
+    # decisions a human can approve or reject; held messages (apply / reject); other review notes (information)
+    items = ver.get("approval_items", [])
+    approvals = [dict(kind="decision", id=i["id"], type=i["type"], text=i["text"], cost=i.get("cost"), reject_effect=i.get("reject_effect"),
+                      status=decided.get(i["id"], "pending")) for i in items if decided.get(i["id"]) != "rejected"]  # gone at once, before the replan lands
+    approvals += [dict(kind="fact", msg_id=r["id"], text=f"{r['id']} from {r.get('sender')}: {r.get('effect')}", status="pending")
+                  for r in records if r["id"] in pending]
+    engine_texts = ("Expedite ", "Overtime total", "Purchase value", "Planner fell back")
+    approvals += [dict(kind="review", text=t, status="info") for t in ver["approvals"]
+                  if not t.startswith(engine_texts) and t.split(":")[0] not in pending]
+    rejected_items = [dict(id=k, text=v["text"], reject_effect=v.get("reject_effect")) for k, v in rejected]
 
     # ---------------- KPIs (actual from /report; shortage risk is the planner's forecast)
     k = (report or {}).get("kpi", {})
@@ -236,7 +245,8 @@ def build(svc):
                                                                         reason=getattr(llm, "reason", None), model=getattr(llm, "model", None))),
         kpis=kpis, history=history, baseline=_baseline(kpis["scenario"]) if kpis["scenario"] else None,
         metrics=[dict(day=x["day"], latency_ms=x["latency_ms"], triggers=x["triggers"]) for x in svc.metrics[-200:]],
-        approvals=approvals, decisions=ver["decisions"], explanation=ver.get("explanation"), warnings=ver.get("warnings", []),
+        approvals=approvals, rejected=rejected_items,
+        pending=sum(1 for a in approvals if a["status"] == "pending"), decisions=ver["decisions"], explanation=ver.get("explanation"), warnings=ver.get("warnings", []),
         alerts=svc.alerts[-10:], dryrun=dryrun if dryrun and dryrun.get("day") == day else None,
         last_result=dict(day=last_result["day"]) if last_result else None,
         orders=orders, stations=stations, materials=materials, changes=changes, order_changes=order_changes, versions=versions, diff=ver["diff"])

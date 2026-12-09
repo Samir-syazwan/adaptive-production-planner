@@ -62,7 +62,7 @@ function buildAlerts(S, act) {
   const rows = [];
   const row = (kind, text, go, label) => h("li", { class: "alert-row" }, chip(kind, kind === "critical" ? "Critical" : "Warning"),
     h("span", { class: "txt", text }), go ? h("button", { class: "link", type: "button", text: label || "View →", onclick: go }) : null);
-  for (const a of S.approvals) rows.push(row("warning", a.kind === "fact" ? `Held message needs review: ${a.text}` : `Needs approval: ${a.text}`, () => act.go("events"), "Review →"));
+  for (const a of S.approvals.filter((x) => x.status === "pending")) rows.push(row("warning", a.kind === "fact" ? `Held message needs review: ${a.text}` : `Needs approval: ${a.text}`, () => act.openDecisions(), "Decide →"));
   const late = S.orders.filter((o) => o.status === "late");
   if (late.length) rows.push(row("critical", `${late.length} order(s) past due: ${late.slice(0, 4).map((o) => o.id).join(", ")}${late.length > 4 ? "…" : ""}`, () => act.go("production", { filter: "late" })));
   const short = S.materials.filter((m) => m.short_after);
@@ -219,19 +219,48 @@ export function events(S, ui, act) {
 function planPanel(S, act, approver) {
   const H = S.header, rec = S.explanation;
   const state = H.committed ? `Plan v${H.committed.version || "?"} committed${H.committed.note ? ` (${H.committed.note})` : ""}`
-    : (H.require_approval && S.approvals.length && !H.approved) ? `Draft v${H.version} is waiting for approval` : `Draft v${H.version}`;
-  const items = S.approvals.map((a) => h("li", { class: "alert-row" }, chip("warning", a.kind === "fact" ? "Held message" : "Approval"), h("span", { class: "txt", text: a.text }),
-    approver && a.kind === "fact" ? h("span", { class: "nowrap" }, h("button", { class: "btn sm", type: "button", text: "Apply fact", onclick: () => act.fact(a.msg_id, "approve") }), " ",
-      h("button", { class: "btn sm danger", type: "button", text: "Reject", onclick: () => act.fact(a.msg_id, "reject") })) : null));
+    : (H.require_approval && S.pending && !H.approved) ? `Draft v${H.version} is waiting for approval` : `Draft v${H.version}`;
   return card("Today's plan", state,
     rec ? h("div", { class: "summary" }, h("div", { class: "kind-legend", style: { marginBottom: "6px" } }, tag(rec.source === "ai" ? "ai" : "planned", rec.source === "ai" ? "AI summary (numbers checked)" : "Planner summary")),
       h("h3", { text: rec.headline }), h("ul", {}, ...rec.bullets.map((b) => h("li", { text: b })))) : empty("No plan yet."),
-    h("h4", { style: { margin: "14px 0 6px" }, text: `Decisions requiring review (${S.approvals.length})` }),
-    S.approvals.length ? h("ul", { class: "list" }, ...items) : h("p", { class: "muted small", text: "Nothing needs a human decision right now." }),
-    approver && S.approvals.some((a) => a.kind === "plan") && !H.committed && !H.approved
-      ? h("div", { class: "toolbar", style: { marginTop: "10px", marginBottom: 0 } }, h("button", { class: "btn primary", type: "button", text: "Approve plan", onclick: act.approve }),
-        h("span", { class: "muted small", text: H.require_approval ? "The plan is held until approved." : "Approval is advisory in this run (auto-commit on)." })) : null,
-    H.approved ? h("p", { class: "small", text: "✓ Plan approved for today." }) : null);
+    h("h4", { style: { margin: "14px 0 6px" }, text: `Decisions requiring review (${S.pending})` }),
+    decisionList(S, act, approver),
+    H.approved && !H.committed ? h("p", { class: "small", text: "✓ All decisions approved for today." }) : null);
+}
+
+// Shared by the AI Planner page and the Overview pop-up.
+export function decisionList(S, act, approver) {
+  const H = S.header, locked = !!H.committed;
+  const rows = S.approvals.map((a) => {
+    let badge, buttons = null;
+    if (a.kind === "decision") {
+      badge = a.status === "approved" ? chip("good", "Approved") : chip("warning", { expedite: "Expedite", overtime: "Overtime", purchases: "Purchases" }[a.type] || "Decision");
+      if (approver && !locked && a.status !== "approved") buttons = h("span", { class: "actions" },
+        h("button", { class: "btn sm primary", type: "button", text: "Approve", onclick: () => act.decide(a.id, "approve") }),
+        h("button", { class: "btn sm danger", type: "button", text: "Reject", "data-tip": a.reject_effect, onclick: () => act.decide(a.id, "reject") }));
+    } else if (a.kind === "fact") {
+      badge = chip("warning", "Held message");
+      if (approver) buttons = h("span", { class: "actions" },
+        h("button", { class: "btn sm", type: "button", text: "Apply fact", "data-tip": "Use this message's facts in the plan", onclick: () => act.fact(a.msg_id, "approve") }),
+        h("button", { class: "btn sm danger", type: "button", text: "Reject", "data-tip": "Discard the message; the plan does not use it", onclick: () => act.fact(a.msg_id, "reject") }));
+    } else {
+      badge = chip("info", "Check");
+    }
+    return h("li", { class: "alert-row decision" }, badge,
+      h("span", { class: "txt" }, h("span", { text: a.text }), a.kind === "decision" && a.status !== "approved" && a.reject_effect ? h("span", { class: "muted small block", text: `Reject: ${a.reject_effect}.` }) : null),
+      buttons);
+  });
+  const rejected = (S.rejected || []).map((r) => h("li", { class: "alert-row decision" }, chip("unavailable", "Rejected"),
+    h("span", { class: "txt" }, h("span", { text: r.text }), h("span", { class: "muted small block", text: r.reject_effect ? `${r.reject_effect}.` : "" })),
+    approver && !locked ? h("span", { class: "actions" }, h("button", { class: "btn sm", type: "button", text: "Undo", "data-tip": "Put this decision back into today's plan", onclick: () => act.decide(r.id, "restore") })) : null));
+  const pendingDecisions = S.approvals.filter((a) => a.kind === "decision" && a.status === "pending").length;
+  return h("div", { class: "grid", style: { gap: "10px" } },
+    rows.length ? h("ul", { class: "list" }, ...rows) : h("p", { class: "muted small", text: "Nothing needs a human decision right now." }),
+    rejected.length ? h("div", {}, h("div", { class: "muted small", style: { margin: "4px 0 6px" }, text: "Rejected today (removed from the plan)" }), h("ul", { class: "list" }, ...rejected)) : null,
+    approver && !locked && pendingDecisions ? h("div", { class: "toolbar", style: { margin: 0 } },
+      h("button", { class: "btn primary", type: "button", text: `Approve all (${pendingDecisions})`, onclick: act.approve }),
+      h("span", { class: "muted small", text: H.require_approval ? "The plan is held until every decision is approved or rejected." : "Auto-commit is on: approval is advisory in this run." })) : null,
+    locked && pendingDecisions ? h("p", { class: "muted small", text: "Today's plan is already committed; these decisions can no longer be changed." }) : null);
 }
 
 function dryRunPanel(dr, act, approver) {

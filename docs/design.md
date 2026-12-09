@@ -91,13 +91,30 @@ The AI never decides or submits anything: it only produces fields that code vali
 
 ## 7. Human approval
 
-Flagged as "needs a human decision" on the dashboard:
-expedites with a premium ≥ RM 1,000, overtime ≥ RM 720 a day, purchase value ≥ RM 20,000, messages held as possible
-prompt injection, messages that could not be parsed, ECNs without a clear replaced part, unknown repair times.
-With `--require-approval`, the plan is not committed until an approver approves it; if the day's deadline arrives first
-(auto clock), the plan is committed **without its expedites**, so nothing that needs sign-off is spent without it.
-Held messages are applied only when an approver clicks "Apply fact". Every action is written to `output/audit.jsonl`.
-Thresholds are environment variables (`APPROVE_EXPEDITE_RM`, `APPROVE_OVERTIME_RM`, `APPROVE_PURCHASE_RM`).
+**Decisions an approver can approve or reject** (each with its cost and what rejecting it does):
+
+| Decision | Flagged when | Reject means |
+|---|---|---|
+| Expedite of a material | premium ≥ RM 1,000 | no expedite of that material today; the plan is re-optimised without it |
+| Overtime | ≥ RM 720 a day | no overtime today; the plan is re-optimised within normal capacity |
+| Normal purchases | value ≥ RM 20,000 | today's normal purchases are held; they are proposed again tomorrow |
+
+Rejecting re-plans immediately (the rejected option is excluded from the optimisation); **Undo** puts it back. Approvals and
+rejections apply to the current working day. **Approve all** approves every open decision. A committed plan cannot be
+changed. **Held messages** (possible prompt injection) are used only after **Apply fact**; **Reject** discards them. Other
+review notes (unparseable messages, ECNs without a clear replaced part, unknown repair times, AI / rules disagreements) are
+shown as items to check.
+
+Where decisions appear: a **pop-up on the Overview** opens for approvers when new decisions arrive (Approve / Reject,
+Approve all, Review details, Later; it reappears only for new decisions and stays open after the last one so a rejection can
+still be undone), a **Decisions (n)** button in the top bar reopens it from any page, and the full list is on **AI Planner &
+Events**.
+
+With `--require-approval`, the plan is not committed until every decision is approved or rejected; if the day's deadline
+arrives first (auto clock), the plan is committed **without its expedites**, so nothing that needs sign-off is spent
+without it. Without it, approval is advisory and plans commit automatically. Every action (approve, reject, undo, apply
+fact, dry run, login) is written to `output/audit.jsonl` with the user and day. Thresholds are environment variables
+(`APPROVE_EXPEDITE_RM`, `APPROVE_OVERTIME_RM`, `APPROVE_PURCHASE_RM`).
 
 ## 8. Planner visibility (section 4b): Kenari Planner control tower
 
@@ -113,7 +130,7 @@ missing values show "—". Values are tagged by kind: **Actual** (reported by th
 | **Production Planning** | Job order queue with search, filters and sorting (risk, due day, penalty, remaining units), WIP along each product's own route, projected finish and the reason it is late; Gantt timeline of today's runs and setups per station with capacity and overtime windows; bottlenecks, incomplete orders and dry-run conflicts | Shows what runs where today, which orders slip and why |
 | **Material & Inventory** | Stock, demand (orders + forecast), incoming, projected balance and shortage days; click a row for the projection chart, promised vs estimated arrivals (supplier delays from messages), supplier options (lead time, MOQ, multiple, unit price), affected orders and the reason and estimated cost of each purchase | Purchasing acts on lead times and real arrivals, and needs the reason behind each buy |
 | **Machine Monitoring** | Each station's status, available (estimated when degraded), planned, remaining, overtime, setups, nominal capacity, 7-day capacity from messages, recovery date, and executed minutes from the simulator when reported (manual clock) | Capacity is the main constraint; estimated and actual values are kept apart |
-| **AI Planner & Events** | Today's plan summary, decisions needing review (approve plan, apply / reject held messages), on-demand **dry-run validation** against the simulator, before/after comparison of plan versions; event timeline by day and category (breakdown, supplier delay, ECN, quality hold, yield drop, new / rush / changed / cancelled orders) with what happened, what is affected, what changed and the recommended action; unconfirmed estimates, pending AI review and possible manipulation are labelled | The planner can explain every change and keeps control of critical decisions |
+| **AI Planner & Events** | Today's plan summary, decisions needing review (approve / reject / undo each decision, approve all, apply / reject held messages), on-demand **dry-run validation** against the simulator, before/after comparison of plan versions; event timeline by day and category (breakdown, supplier delay, ECN, quality hold, yield drop, new / rush / changed / cancelled orders) with what happened, what is affected, what changed and the recommended action; unconfirmed estimates, pending AI review and possible manipulation are labelled | The planner can explain every change and keeps control of critical decisions |
 | **Reports & Analytics** | Cost breakdown, total cost, on-time delivery, completed orders and shortage events by day (history kept by the planner), replanning time per replan against the 2 s target, comparison with the baseline client from the last offline evaluation | Shows performance over time and against the baseline |
 
 States and design rules: loading skeletons, empty states, error, stale-data and disconnected banners; plain business

@@ -61,7 +61,7 @@ window.addEventListener("hashchange", () => { render(); $("view").focus({ preven
 
 function renderNav(page) {
   const nav = clear($("nav"));
-  const badges = S && S.ready ? { events: S.approvals.length, production: S.kpis.late_orders } : {};
+  const badges = S && S.ready ? { events: S.pending, production: S.kpis.late_orders } : {};
   for (const [id, label] of PAGES) {
     nav.append(h("a", { class: "nav-item", href: `#${id}`, "aria-current": id === page ? "page" : null, title: label },
       icon(id), h("span", { class: "label", text: label }), badges[id] ? h("span", { class: "badge", text: String(badges[id]), "aria-label": `${badges[id]} need attention` }) : null));
@@ -162,8 +162,10 @@ const act = {
   ui,
   go,
   set(page, patch, keepFocus) { Object.assign(ui[page], patch); render(keepFocus); },
-  async approve() { await guarded(() => api("/api/approve-plan", { method: "POST" })); },
-  async fact(id, action) { await guarded(() => api(`/api/facts/${encodeURIComponent(id)}/${action}`, { method: "POST" })); },
+  async approve() { await guarded(() => api("/api/approve-plan", { method: "POST" })); load(); },
+  async fact(id, action) { await guarded(() => api(`/api/facts/${encodeURIComponent(id)}/${action}`, { method: "POST" })); load(); },
+  async decide(id, action) { await guarded(() => api(`/api/decisions/${encodeURIComponent(id)}/${action}`, { method: "POST" })); load(); },
+  openDecisions() { openModal(); },
   async dryRun() { await guarded(() => api("/api/dryrun", { method: "POST" })); load(); },
   compare(patch) { Object.assign(ui.events, patch); render(); },
   diffFor(a, b) {
@@ -183,6 +185,43 @@ function alertBox(text) {
   b.className = "banner bad";
   clear(b).append(icon("alert"), h("span", { text }));
 }
+
+// ---------------------------------------------------------------- decisions pop-up
+let modalOpen = false;
+const dismissed = new Set(JSON.parse(sessionStorage.getItem("kp-dismissed") || "[]"));
+const pendingKeys = () => (S && S.ready ? S.approvals.filter((a) => a.status === "pending" && a.kind !== "review").map((a) => `${S.header.day}|${a.id || a.msg_id}`) : []);
+function openModal() { modalOpen = true; renderModal(true); }
+function closeModal(remember) {
+  if (remember) { pendingKeys().forEach((k) => dismissed.add(k)); sessionStorage.setItem("kp-dismissed", JSON.stringify([...dismissed].slice(-200))); }
+  modalOpen = false;
+  $("modal").classList.add("hidden");
+  clear($("modal"));
+}
+function maybeAutoOpen(page) {
+  if (page !== "overview" || modalOpen || !me || me.role !== "approver" || !S || !S.ready || S.header.committed) return;
+  if (pendingKeys().some((k) => !dismissed.has(k))) openModal();  // new decisions since the planner last dismissed
+}
+function renderModal(focus) {
+  if (!modalOpen) return;
+  // stay open after the last decision is handled (so a rejection can still be undone) until the planner closes it
+  if (!S || !S.ready || (!pendingKeys().length && !(S.rejected || []).length)) { closeModal(false); return; }
+  const H = S.header, root = clear($("modal"));
+  const done = !pendingKeys().length;
+  const dialog = h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "modal-title" },
+    h("div", { class: "modal-head" },
+      h("div", {}, h("h2", { id: "modal-title", text: done ? "All decisions handled for today" : `Decisions need your approval (${S.pending})` }),
+        h("p", { class: "muted small", text: `Day ${H.day}${H.date ? " · " + H.date : ""} · plan v${H.version} · ${clockText()}` })),
+      h("button", { class: "icon-btn", type: "button", "aria-label": "Close", text: "✕", onclick: () => closeModal(true) })),
+    h("div", { class: "modal-body" }, pages.decisionList(S, act, me.role === "approver")),
+    h("div", { class: "modal-foot" },
+      h("button", { class: "btn", type: "button", text: "Review details →", onclick: () => { closeModal(true); go("events"); } }),
+      h("button", { class: done ? "btn primary" : "btn ghost", type: "button", text: done ? "Close" : "Later", onclick: () => closeModal(true) })));
+  root.append(h("div", { class: "modal-backdrop", onclick: () => closeModal(true) }), dialog);
+  root.classList.remove("hidden");
+  if (focus) (dialog.querySelector(".btn.primary") || dialog.querySelector("button")).focus();
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && modalOpen) closeModal(true); });
+$("btn-decisions").addEventListener("click", openModal);
 
 // ---------------------------------------------------------------- render
 function render(keepFocus) {
@@ -208,6 +247,11 @@ function render(keepFocus) {
     const el = view.querySelector(`[aria-label="${CSS.escape(focused)}"]`);
     if (el) { el.focus(); if (caret !== null && el.setSelectionRange) el.setSelectionRange(caret, caret); }
   }
+  const db = $("btn-decisions"), n = S.pending || 0;
+  db.classList.toggle("hidden", !n);
+  db.textContent = `Decisions (${n})`;
+  renderModal(false);
+  maybeAutoOpen(page);
 }
 
 boot();

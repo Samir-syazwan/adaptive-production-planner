@@ -54,6 +54,7 @@
         </div>
         <div id="status" class="status-strip" aria-live="polite"></div>
         <div class="top-actions">
+          <button id="btn-decisions" class="btn decisions-btn hidden" type="button" aria-haspopup="dialog"></button>
           <span id="conn" class="conn"></span>
           <span id="who" class="who"></span>
           <button id="btn-logout" class="btn ghost" type="button">Log out</button>
@@ -63,6 +64,7 @@
       <main id="view" class="view" tabindex="-1"></main>
     </div>
   </div>
+  <div id="modal" class="modal-root hidden"></div>
   <div id="tooltip" class="tooltip hidden" role="tooltip"></div>
   <script type="module" src="/static/js/app.js"></script>
 </body>

@@ -166,6 +166,42 @@ def test_order_book_changes_and_explain_trace():
     assert any(t.get("kind") == "explain" and "usage" in t for t in trace)  # explanation calls are traced
 
 
+def test_engine_honours_rejected_decisions():
+    import sys
+    from .engine import make_plan
+    from .model import Ctx, History
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
+    from sim import Sim
+    b = json.loads(json.dumps(Sim(os.path.join(os.path.dirname(__file__), "..", "scenarios", "practice1.json")).briefing()))
+    ctx, hist = Ctx(M), History()
+    plan, expl = make_plan(ctx, hist, b)
+    exp_mats = {p["material"] for p in plan["purchases"] if p["expedite"]}
+    assert any(i["type"] == "purchases" for i in expl["approval_items"])            # day 1 buys a lot: needs approval
+    plan2, _ = make_plan(ctx, hist, b, dict(no_purchases=True, no_expedite=exp_mats, no_overtime=True))
+    assert not [p for p in plan2["purchases"] if not p["expedite"]]                  # normal buys held
+    assert not ({p["material"] for p in plan2["purchases"] if p["expedite"]} & exp_mats)  # rejected expedites gone
+    assert plan2["overtime"] == {}
+
+
+def test_decide_approve_reject_restore():
+    import threading
+    from .service import PlannerService
+    items = [dict(id="expedite:IC-WIFI", type="expedite", material="IC-WIFI", text="Expedite IC-WIFI", reject_effect="x"),
+             dict(id="overtime", type="overtime", text="Overtime S5 120 min", reject_effect="y")]
+    stub = SimpleNamespace(lock=threading.RLock(), versions=[dict(approval_items=items)], committed=None, triggers=[], notes=[])
+    stub.trigger = stub.triggers.append
+    stub._notify = lambda n, p: stub.notes.append(n)
+    stub._constrain = lambda item, on: PlannerService._constrain(stub, item, on)
+    PlannerService._new_day_decisions(stub)
+    assert PlannerService.decide(stub, "overtime", "approve")["ok"] and stub.decisions["overtime"] == "approved"
+    assert PlannerService.decide(stub, "expedite:IC-WIFI", "reject")["ok"]
+    assert stub.constraints["no_expedite"] == {"IC-WIFI"} and stub.triggers == ["decision_rejected"]
+    assert PlannerService.decide(stub, "expedite:IC-WIFI", "restore")["ok"] and stub.constraints["no_expedite"] == set()
+    assert not PlannerService.decide(stub, "nonsense", "approve")["ok"]
+    stub.committed = dict(version=1)
+    assert not PlannerService.decide(stub, "overtime", "reject")["ok"]               # cannot change a committed plan
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
