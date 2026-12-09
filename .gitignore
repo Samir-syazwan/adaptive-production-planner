@@ -17,4 +17,5 @@ venv/
 frontend/node_modules/
 frontend/.nuxt/
 frontend/.output/
+frontend/dist
 frontend/.data/

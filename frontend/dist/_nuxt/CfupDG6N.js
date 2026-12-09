@@ -1,2 +1,0 @@
-//# allFunctionsCalledOnLoad
-import{B as e,F as t,H as n,N as r,R as i,X as a,Z as o,lt as s,ut as c}from"#entry";var l={class:`legend`},u=Object.assign(n({__name:`ChartLegend`,props:{items:{}},setup(n){return(u,d)=>(a(),i(`div`,l,[(a(!0),i(r,null,o(n.items,(n,r)=>(a(),i(`span`,{key:r},[t(`span`,{class:`sw`,style:s({background:n.color,border:n.dashed?`1px dashed var(--text-3)`:`none`})},null,4),e(c(n.label),1)]))),128))]))}}),{__name:`ChartsChartLegend`});export{u as t};
